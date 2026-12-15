@@ -6,20 +6,20 @@ Hệ thống SCADA nền web giám sát & điều khiển PLC Siemens LOGO! 8 (`
 
 ## 1. Triển khai lên Server (`10.0.10.44`) chỉ với 1 lệnh
 
-### Trường hợp A: Dùng tên miền cố định nội bộ LAN (`http://xlnt-t1.local`)
+### Trường hợp A: Dùng tên miền cố định nội bộ LAN (`http://scadaxlnt.local`)
 ```bash
-git clone <GIT_REPO_URL> logo-scada && cd logo-scada && ./setup.sh
+git clone https://github.com/TuanDM21/scadaxlnt.git && cd scadaxlnt && ./setup.sh
 ```
 - Script `setup.sh` tự động:
   1. Sinh khoá bảo mật `JWT_SECRET` 256-bit riêng cho server trong `.env`.
   2. Nếu server có **Docker**: dựng cụm `Docker Compose` (`logo-scada` + `Caddy` cổng `80/443`, tự động khởi động lại khi mất điện).
-  3. Nếu server là **Ubuntu/Debian Linux không có Docker**: tự tạo `.venv`, cài thư viện, mở cổng `80` và đăng ký dịch vụ hệ thống `systemd` (`logo-scada.service`, chạy ngầm 24/7) + quảng bá tên miền mDNS `http://xlnt-t1.local`.
-- Mọi máy tính / điện thoại trong mạng LAN vào thẳng: **`http://xlnt-t1.local`** hoặc **`http://10.0.10.44`** (không cần gõ `:8000`).
+  3. Nếu server là **Ubuntu/Debian Linux không có Docker**: tự tạo `.venv`, cài thư viện, mở cổng `80` và đăng ký dịch vụ hệ thống `systemd` (`logo-scada.service`, chạy ngầm 24/7) + quảng bá tên miền mDNS `http://scadaxlnt.local`.
+- Mọi máy tính / điện thoại trong mạng LAN vào thẳng: **`http://scadaxlnt.local`** hoặc **`http://10.0.10.44`** (không cần gõ `:8000`).
 
 ### Trường hợp B: Gắn tên miền HTTPS cố định xem từ mọi nơi (4G / Internet) qua Cloudflare Tunnel
 Không cần IP tĩnh, không cần mở port trên Router/Modem tại trạm:
 ```bash
-git clone <GIT_REPO_URL> logo-scada && cd logo-scada && ./setup.sh --domain scada.tenmien.com --tunnel <CLOUDFLARE_TUNNEL_TOKEN>
+git clone https://github.com/TuanDM21/scadaxlnt.git && cd scadaxlnt && ./setup.sh --domain scadaxlnt.tenmien.com --tunnel <CLOUDFLARE_TUNNEL_TOKEN>
 ```
 *(Trong Cloudflare Zero Trust → Networks → Tunnels → Public Hostname: trỏ `scada.tenmien.com` về `http://scada:8000` nếu chạy Docker, hoặc `http://localhost:80` nếu chạy systemd).*
 

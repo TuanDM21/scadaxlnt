@@ -66,7 +66,7 @@ if [[ -z "${JWT_SECRET:-}" ]]; then
   export JWT_SECRET="$NEW_SEC"
 fi
 
-SCADA_DOMAIN="${SCADA_DOMAIN:-xlnt-t1.local}"
+SCADA_DOMAIN="${SCADA_DOMAIN:-scadaxlnt.local}"
 SCADA_PORT="${SCADA_PORT:-8000}"
 
 # Xác định cấu hình host cho Caddy:
