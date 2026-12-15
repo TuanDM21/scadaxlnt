@@ -10,12 +10,14 @@ services:
       - ./data:/app/data
       - ./config.json:/app/config.json
     ports:
-      - "${SCADA_PORT:-8000}:8000"
+      - "${SCADA_PORT:-18760}:8000"
 
+  # Chỉ bật tự động khi cổng 80 & 443 trên server đang trống (tránh xung đột với Nginx/Apache có sẵn)
   caddy:
     image: caddy:2-alpine
     container_name: logo-scada-proxy
     restart: unless-stopped
+    profiles: ["proxy"]
     depends_on:
       - scada
     environment:
@@ -28,7 +30,7 @@ services:
       - caddy_data:/data
       - caddy_config:/config
 
-  # Tự động kích hoạt khi điền CLOUDFLARE_TUNNEL_TOKEN trong .env (tên miền HTTPS cố định qua Internet/4G không cần mở port)
+  # Tự động kích hoạt khi điền CLOUDFLARE_TUNNEL_TOKEN trong .env
   cloudflared:
     image: cloudflare/cloudflared:latest
     container_name: logo-scada-tunnel
