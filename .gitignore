@@ -1,0 +1,21 @@
+# Python & Virtualenv
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Bảo mật, Database & Dữ liệu vận hành thực tế (KHÔNG đẩy lên Git)
+.env
+data/
+*.db
+*.db-shm
+*.db-wal
+.jwt_secret
+*.log
+
+# Hệ điều hành & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

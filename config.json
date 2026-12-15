@@ -1,0 +1,94 @@
+{
+  "plc": {
+    "name": "Trạm XLNT T1 · LOGO! 8",
+    "ip": "10.0.10.76",
+    "tsap_local": "0x0100",
+    "tsap_remote": "0x0200",
+    "poll_ms": 300
+  },
+  "counts": { "I": 20, "Q": 12, "M": 16, "AI": 4, "AQ": 2, "AM": 4 },
+  "labels": {
+    "I1": "Sự cố Máy thổi khí 1",
+    "I2": "Sự cố Máy thổi khí 2",
+    "I3": "Sự cố Bơm hút màng 1",
+    "I4": "Không dùng",
+    "I5": "Sự cố Bơm hố gom 1",
+    "I6": "Sự cố Bơm hố gom 2",
+    "I7": "Sự cố Bơm điều hòa",
+    "I8": "Sự cố Bơm hiếu khí",
+    "I9": "Sự cố Bơm hút màng 2",
+    "I10": "Sự cố Bơm rửa màng",
+    "I11": "Sự cố Bơm bùn",
+    "I12": "Sự cố Bơm định lượng",
+    "I13": "Phao Hố Gom",
+    "I14": "Phao Bể Điều Hòa",
+    "I15": "Phao Bể Hiếu Khí",
+    "I16": "Phao màng MBR (mức thấp)",
+    "I17": "Phao mức cao màng MBR",
+    "Q1": "Máy thổi khí 1",
+    "Q2": "Máy thổi khí 2",
+    "Q3": "Bơm hút màng 1",
+    "Q4": "Không dùng",
+    "Q5": "Bơm hố gom 1",
+    "Q6": "Bơm hố gom 2",
+    "Q7": "Bơm điều hòa",
+    "Q8": "Bơm hiếu khí",
+    "Q9": "Bơm hút màng 2",
+    "Q10": "Bơm rửa màng",
+    "Q11": "Bơm bùn",
+    "Q12": "Bơm định lượng"
+  },
+  "process": {
+    "devices": {
+      "blower1":     { "name": "Máy Thổi Khí 1",     "addr": "Q1",  "fault": "I1",  "ctrl": "V1.0", "interlock": "I1 == 0", "interlock_msg": "Máy thổi khí 1 đang báo sự cố quá tải (I1 = 1)" },
+      "blower2":     { "name": "Máy Thổi Khí 2",     "addr": "Q2",  "fault": "I2",  "ctrl": "V1.1", "interlock": "I2 == 0", "interlock_msg": "Máy thổi khí 2 đang báo sự cố quá tải (I2 = 1)" },
+      "pump_hm1":    { "name": "Bơm Hút Màng 1",     "addr": "Q3",  "fault": "I3",  "ctrl": "V1.2", "interlock": "I3 == 0 and I16 == 1", "interlock_msg": "Bơm hút màng 1 báo sự cố (I3=1) hoặc Bể MBR chưa đủ nước (I16=0)" },
+      "pump_hm2":    { "name": "Bơm Hút Màng 2",     "addr": "Q9",  "fault": "I9",  "ctrl": "V1.3", "interlock": "I9 == 0 and I16 == 1", "interlock_msg": "Bơm hút màng 2 báo sự cố (I9=1) hoặc Bể MBR chưa đủ nước (I16=0)" },
+      "pump_hg1":    { "name": "Bơm Hố Gom 1",       "addr": "Q5",  "fault": "I5",  "ctrl": "V1.4", "interlock": "I5 == 0", "interlock_msg": "Bơm hố gom 1 đang báo sự cố quá tải (I5 = 1)" },
+      "pump_hg2":    { "name": "Bơm Hố Gom 2",       "addr": "Q6",  "fault": "I6",  "ctrl": "V1.5", "interlock": "I6 == 0", "interlock_msg": "Bơm hố gom 2 đang báo sự cố quá tải (I6 = 1)" },
+      "pump_dh":     { "name": "Bơm Điều Hòa",       "addr": "Q7",  "fault": "I7",  "ctrl": "V1.6", "interlock": "I7 == 0", "interlock_msg": "Bơm điều hòa đang báo sự cố quá tải (I7 = 1)" },
+      "pump_hk":     { "name": "Bơm Hiếu Khí",       "addr": "Q8",  "fault": "I8",  "ctrl": "V1.7", "interlock": "I8 == 0", "interlock_msg": "Bơm hiếu khí đang báo sự cố quá tải (I8 = 1)" },
+      "pump_rm":     { "name": "Bơm Rửa Màng",       "addr": "Q10", "fault": "I10", "ctrl": "V2.0", "interlock": "I10 == 0", "interlock_msg": "Bơm rửa màng đang báo sự cố quá tải (I10 = 1)" },
+      "pump_bun":    { "name": "Bơm Bùn",            "addr": "Q11", "fault": "I11", "ctrl": "V2.1", "interlock": "I11 == 0", "interlock_msg": "Bơm bùn đang báo sự cố quá tải (I11 = 1)" },
+      "pump_dl":     { "name": "Bơm Định Lượng",     "addr": "Q12", "fault": "I12", "ctrl": "V2.2", "interlock": "I12 == 0", "interlock_msg": "Bơm định lượng đang báo sự cố quá tải (I12 = 1)" },
+      "float_hg":    { "name": "Phao Hố Gom",        "addr": "I13" },
+      "float_dh":    { "name": "Phao Bể Điều Hòa",   "addr": "I14" },
+      "float_hk":    { "name": "Phao Bể Hiếu Khí",   "addr": "I15" },
+      "float_mbr_l": { "name": "Phao Màng MBR",      "addr": "I16" },
+      "float_mbr_h": { "name": "Phao Cao Màng MBR",  "addr": "I17" }
+    }
+  },
+  "alarm_rules": [
+    { "id": "flt_q1",  "title": "Sự cố Máy thổi khí 1 (I1)",   "expr": "I1 == 1",  "delay_sec": 1, "severity": "critical", "target": "blower1",  "enabled": true },
+    { "id": "flt_q2",  "title": "Sự cố Máy thổi khí 2 (I2)",   "expr": "I2 == 1",  "delay_sec": 1, "severity": "critical", "target": "blower2",  "enabled": true },
+    { "id": "flt_q3",  "title": "Sự cố Bơm hút màng 1 (I3)",   "expr": "I3 == 1",  "delay_sec": 1, "severity": "critical", "target": "pump_hm1", "enabled": true },
+    { "id": "flt_q5",  "title": "Sự cố Bơm hố gom 1 (I5)",     "expr": "I5 == 1",  "delay_sec": 1, "severity": "critical", "target": "pump_hg1", "enabled": true },
+    { "id": "flt_q6",  "title": "Sự cố Bơm hố gom 2 (I6)",     "expr": "I6 == 1",  "delay_sec": 1, "severity": "critical", "target": "pump_hg2", "enabled": true },
+    { "id": "flt_q7",  "title": "Sự cố Bơm điều hòa (I7)",     "expr": "I7 == 1",  "delay_sec": 1, "severity": "critical", "target": "pump_dh",  "enabled": true },
+    { "id": "flt_q8",  "title": "Sự cố Bơm hiếu khí (I8)",     "expr": "I8 == 1",  "delay_sec": 1, "severity": "critical", "target": "pump_hk",  "enabled": true },
+    { "id": "flt_q9",  "title": "Sự cố Bơm hút màng 2 (I9)",   "expr": "I9 == 1",  "delay_sec": 1, "severity": "critical", "target": "pump_hm2", "enabled": true },
+    { "id": "flt_q10", "title": "Sự cố Bơm rửa màng (I10)",    "expr": "I10 == 1", "delay_sec": 1, "severity": "critical", "target": "pump_rm",  "enabled": true },
+    { "id": "flt_q11", "title": "Sự cố Bơm bùn (I11)",         "expr": "I11 == 1", "delay_sec": 1, "severity": "critical", "target": "pump_bun", "enabled": true },
+    { "id": "flt_q12", "title": "Sự cố Bơm định lượng (I12)",  "expr": "I12 == 1", "delay_sec": 1, "severity": "critical", "target": "pump_dl",  "enabled": true },
+    { "id": "blowers_off",  "title": "Cả 2 Máy thổi khí đều dừng", "expr": "Q1 == 0 and Q2 == 0", "delay_sec": 60, "severity": "critical", "target": "blower1", "enabled": true },
+    { "id": "mbr_high",     "title": "Bể MBR báo mức nước cao (I17)", "expr": "I17 == 1", "delay_sec": 10, "severity": "warning", "target": "float_mbr_h", "enabled": true },
+    { "id": "mbr_dry_pump", "title": "Bơm hút màng chạy khi phao màng mức thấp (I16=0)", "expr": "I16 == 0 and (Q3 == 1 or Q9 == 1)", "delay_sec": 30, "severity": "warning", "target": "float_mbr_l", "enabled": true }
+  ],
+  "analog": {
+    "AI1": { "unit": "", "min": 0, "max": 1000 },
+    "AI2": { "unit": "", "min": 0, "max": 1000 }
+  },
+  "controls": [
+    { "label": "Cho phép điều khiển Web", "address": "V0.0", "mode": "toggle", "color": "blue" },
+    { "label": "Chế độ AUTO (Web)", "address": "V0.1", "mode": "toggle", "color": "green" },
+    { "label": "Start Hệ thống", "address": "V0.2", "mode": "pulse", "color": "green" },
+    { "label": "Dừng Khẩn từ xa", "address": "V0.3", "mode": "toggle", "color": "red" },
+    { "label": "Reset Lỗi", "address": "V0.4", "mode": "pulse", "color": "amber" }
+  ],
+  "setpoints": [
+    { "label": "TG luân phiên Thổi khí (phút)", "address": "VW10", "min": 1, "max": 1440, "unit": "phút" },
+    { "label": "TG chu kỳ Hút màng MBR (giây)", "address": "VW12", "min": 10, "max": 3600, "unit": "s" },
+    { "label": "TG chu kỳ Nghỉ / Rửa màng (giây)", "address": "VW14", "min": 5, "max": 1800, "unit": "s" },
+    { "label": "TG bơm hồi lưu Bùn (giây)", "address": "VW16", "min": 5, "max": 3600, "unit": "s" }
+  ]
+}

@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Trạm XLNT T1 · LOGO! 8 SCADA</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <!-- ======================== MÀN HÌNH ĐĂNG NHẬP JWT ======================== -->
+  <div class="login-screen" id="loginScreen">
+    <div class="login-card">
+      <div class="login-head">
+        <div class="brand-mark lg">L8</div>
+        <div>
+          <h1>Trạm XLNT T1 · SCADA</h1>
+          <p class="muted">Hệ thống giám sát & điều khiển PLC Siemens LOGO! 8</p>
+        </div>
+      </div>
+
+      <div class="health-strip" id="loginHealth">
+        <span class="dot"></span>
+        <span id="loginHealthText">Đang kiểm tra trạng thái kết nối PLC…</span>
+      </div>
+
+      <form id="loginForm" autocomplete="on">
+        <label>Tên đăng nhập
+          <input id="loginUser" name="username" autocomplete="username" placeholder="Nhập tài khoản…" required autofocus />
+        </label>
+        <label>Mật khẩu
+          <div class="pw-wrap">
+            <input id="loginPass" name="password" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu…" required />
+            <button type="button" class="pw-eye" id="toggleLoginPw" aria-label="Hiện hoặc ẩn mật khẩu">Hiện</button>
+          </div>
+        </label>
+        <div class="login-opts">
+          <label class="chk"><input type="checkbox" id="rememberMe" checked /> Duy trì phiên đăng nhập</label>
+          <span class="jwt-tag mono">JWT · HS256 · RBAC</span>
+        </div>
+        <div class="login-err hidden" id="loginErr" role="alert"></div>
+        <button type="submit" class="btn primary full" id="loginSubmit">Đăng nhập hệ thống</button>
+      </form>
+
+      <details class="login-help">
+        <summary>Thông tin phân quyền hệ thống</summary>
+        <div class="role-list">
+          <div><b class="badge admin">ADMIN</b> Toàn quyền điều khiển, cấu hình PLC, cảnh báo & quản lý tài khoản</div>
+          <div><b class="badge operator">OPERATOR</b> Vận hành thiết bị, xác nhận cảnh báo, ghi sổ giao ca & xuất báo cáo</div>
+          <div><b class="badge viewer">VIEWER</b> Chỉ xem sơ đồ công nghệ, thông số I/O và báo cáo</div>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <!-- ======================== ỨNG DỤNG CHÍNH ======================== -->
+  <div id="appShell" class="hidden">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">L8</div>
+        <div>
+          <div class="brand-title" id="plcName">Trạm XLNT T1 · LOGO! 8</div>
+          <div class="brand-sub mono" id="plcIp">—</div>
+        </div>
+      </div>
+
+      <nav class="tabs" aria-label="Điều hướng chính">
+        <button class="tab active" data-view="viewScada">Sơ đồ công nghệ</button>
+        <button class="tab" data-view="viewControl">Điều khiển & Hẹn giờ</button>
+        <button class="tab" data-view="viewIO">Giám sát I/O</button>
+        <button class="tab" data-view="viewAlarms">Cảnh báo <span class="tab-badge hidden" id="alarmBadge">0</span></button>
+        <button class="tab" data-view="viewReports">Giờ chạy & Báo cáo</button>
+        <button class="tab admin-only hidden" data-view="viewAdmin">Quản trị & Bảo mật</button>
+      </nav>
+
+      <div class="top-stats">
+        <div class="pill" id="connPill"><span class="dot"></span><span id="connText">Đang kết nối…</span></div>
+        <div class="stat"><span>Phản hồi</span><b class="mono" id="latency">–</b></div>
+        <div class="stat"><span>Giờ PLC</span><b class="mono" id="clock">–</b></div>
+      </div>
+
+      <div class="top-actions">
+        <button class="btn ghost icon-btn" id="soundBtn" title="Bật/tắt âm thanh cảnh báo">🔔</button>
+        <button class="btn ghost icon-btn" id="fsBtn" title="Chế độ toàn màn hình">⛶</button>
+        <button class="btn ghost" id="lockBtn" title="Mở/khoá quyền điều khiển">🔒 Đã khoá</button>
+        <button class="btn ghost admin-only hidden" id="settingsBtn">⚙ Cài đặt</button>
+        <div class="user-menu">
+          <button class="user-chip" id="userChipBtn" title="Tài khoản đang đăng nhập">
+            <span class="u-name" id="curUserName">—</span>
+            <span class="badge" id="curUserRole">—</span>
+          </button>
+          <div class="user-dropdown hidden" id="userDropdown">
+            <div class="ud-head">
+              <b id="udFullName">—</b>
+              <span class="muted mono" id="udUsername">—</span>
+            </div>
+            <button class="ud-item" id="openPwModalBtn">🔑 Đổi mật khẩu</button>
+            <button class="ud-item danger" id="logoutBtn">⎋ Đăng xuất</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Dải thông báo đổi mật khẩu mặc định -->
+    <div class="sec-notice hidden" id="pwNotice">
+      <span>🛡 Bạn đang dùng mật khẩu khởi tạo mặc định. Nên đổi mật khẩu riêng để bảo mật trạm.</span>
+      <div>
+        <button class="btn tiny primary" id="pwNoticeBtn">Đổi mật khẩu ngay</button>
+        <button class="btn tiny ghost" id="pwNoticeHide">Để sau</button>
+      </div>
+    </div>
+
+    <!-- Dải cảnh báo khẩn đang kích hoạt -->
+    <div class="alarm-strip hidden" id="alarmStrip">
+      <div class="as-left">
+        <span class="as-tag" id="asSeverity">CẢNH BÁO</span>
+        <b id="asTitle">—</b>
+        <span class="muted" id="asDetail"></span>
+      </div>
+      <div class="as-actions">
+        <button class="btn tiny op-only" id="asAckBtn">✓ Xác nhận tất cả</button>
+        <button class="btn tiny ghost" id="asJumpBtn">Xem danh sách →</button>
+      </div>
+    </div>
+
+    <!-- ==================== TAB 1: SƠ ĐỒ CÔNG NGHỆ ==================== -->
+    <main id="viewScada" class="scada-view">
+      <div class="kpis" id="kpis"></div>
+      <section class="card scada-card">
+        <div class="scada-stage" id="scadaStage"></div>
+        <div class="dev-info hidden" id="devInfo"></div>
+        <div class="scada-hint">Nhấn vào bơm / máy thổi khí / phao để xem thông số, giờ chạy & điều khiển</div>
+      </section>
+    </main>
+
+    <!-- ==================== TAB 1B: ĐIỀU KHIỂN & HẸN GIỜ PLC ==================== -->
+    <main id="viewControl" class="grid hidden">
+      <section class="card span-8">
+        <div class="card-head">
+          <div>
+            <h2>Bàn Điều khiển Từ xa 11 Thiết bị (Ghi 2 chiều xuống PLC)</h2>
+            <p class="sub-desc">Mở khoá an toàn trên thanh công cụ để gửi lệnh Bật / Tắt / Chạy định thời xuống vùng nhớ V của LOGO! 8</p>
+          </div>
+          <div class="row-gap">
+            <label class="inline-lbl">TG chạy thử:
+              <select id="jogDurSelect" class="w-auto">
+                <option value="10">10 giây</option>
+                <option value="30" selected>30 giây</option>
+                <option value="60">1 phút</option>
+                <option value="300">5 phút</option>
+              </select>
+            </label>
+            <button class="btn tiny danger-btn op-only" id="allOffBtn" disabled>⏹ Tắt toàn bộ lệnh tay</button>
+          </div>
+        </div>
+        <div class="ni-diag hidden" id="niDiagBanner"></div>
+        <div class="dev-ctrl-grid" id="devCtrlGrid"></div>
+      </section>
+
+      <section class="card span-4">
+        <div class="card-head">
+          <h2>Chế độ Trạm & Thông số Chu kỳ (VW)</h2>
+          <button class="btn tiny ghost admin-only" id="testVBtn" title="Kiểm tra ghi & đọc ngược bit V63.7 trên PLC">🧪 Test ghi 2 chiều</button>
+        </div>
+        <div class="controls compact-ctrls" id="controlsMirror"></div>
+        <div class="setpoints" id="setpointsMirror"></div>
+        <div class="test-v-res hidden" id="testVRes"></div>
+      </section>
+
+      <section class="card span-7">
+        <div class="card-head">
+          <div>
+            <h2>Bộ Lập lịch Tự động Gửi Lệnh xuống PLC</h2>
+            <p class="sub-desc">Tự động bật/tắt bơm, xả bùn định kỳ hoặc đổi thông số VW theo khung giờ hàng ngày</p>
+          </div>
+        </div>
+        <form id="schedForm" class="sched-form op-only">
+          <input id="scName" placeholder="Tên lịch (vd: Xả bùn sáng)" required />
+          <input id="scTime" type="time" value="06:00" required />
+          <select id="scAddr"></select>
+          <select id="scAction">
+            <option value="timed">Chạy định thời (giây)</option>
+            <option value="on">Bật giữ (V = 1)</option>
+            <option value="off">Tắt (V = 0)</option>
+            <option value="word">Ghi thanh ghi VW</option>
+          </select>
+          <input id="scVal" type="number" value="30" min="0" max="32767" title="Số giây (nếu định thời) hoặc giá trị VW" required />
+          <button type="submit" class="btn primary tiny">+ Thêm lịch</button>
+        </form>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Giờ</th>
+                <th>Tên lịch</th>
+                <th>Địa chỉ</th>
+                <th>Chế độ</th>
+                <th>Lần chạy cuối</th>
+                <th>Bật</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="schedTbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card span-5">
+        <div class="card-head">
+          <h2>Sơ đồ kết nối lệnh Web vào LOGO!Soft Comfort</h2>
+        </div>
+        <div class="lsc-guide">
+          <p>Trong PLC LOGO! 8, chương trình Ladder/FBD bên trong luôn quyết định ngõ ra <code>Q1..Q12</code> mỗi chu kỳ quét (~2 ms). Để Web vừa <b>Bật được thiết bị đang dừng</b> vừa <b>Tắt được thiết bị đang chạy Auto</b>, bạn chèn bộ chọn Auto/Manual (<code>V0.0</code>) ngay trước từng <code>Q</code>:</p>
+          <pre class="fbd-box mono">[Logic Auto hiện tại] ──► [ &amp; (AND) ] ──┐
+[NI: V0.0 Chế độ Tay] ─o─┘  (đảo NOT)   ├──► [ ≥1 (OR) ] ──► ( Q1 Thổi Khí 1 )
+[NI: V0.0 Chế độ Tay] ──► [ &amp; (AND) ] ──┘
+[NI: V1.0 Lệnh Q1]    ───┘</pre>
+          <ul class="guide-steps">
+            <li><b>Khi <code>V0.0 = 0</code> (Tự động):</b> PLC chạy 100% theo phao & timer cũ của tủ điện (kể cả khi tắt máy tính Web).</li>
+            <li><b>Khi bật <code>Cho phép điều khiển Web (V0.0 = 1)</code>:</b> ngõ ra <code>Q1..Q12</code> nghe hoàn toàn theo <code>V1.0 → V2.2</code> (bấm <b>▶ Bật</b> sẽ chạy, bấm <b>■ Tắt</b> sẽ dừng ngay cả bơm đang chạy).</li>
+            <li><b>Đổi thời gian Timer:</b> Vào <b>Tools → Parameter VM Mapping</b>, gán thông số <code>T</code> của các khối Timer vào <code>VW10</code>, <code>VW12</code>, <code>VW14</code>, <code>VW16</code> rồi nạp xuống PLC.</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== TAB 2: GIÁM SÁT I/O ==================== -->
+    <main id="viewIO" class="grid hidden">
+      <section class="card span-6">
+        <div class="card-head"><h2>Ngõ vào số <small>I</small></h2><span class="count" id="iCount"></span></div>
+        <div class="io-grid" id="ioI"></div>
+      </section>
+
+      <section class="card span-6">
+        <div class="card-head"><h2>Ngõ ra số <small>Q</small></h2><span class="count" id="qCount"></span></div>
+        <div class="io-grid" id="ioQ"></div>
+      </section>
+
+      <section class="card span-7">
+        <div class="card-head"><h2>Bảng điều khiển</h2><span class="hint" id="ctrlHint">Mở khoá để điều khiển</span></div>
+        <div class="controls" id="controls"></div>
+        <div class="setpoints" id="setpoints"></div>
+      </section>
+
+      <section class="card span-5">
+        <div class="card-head"><h2>Cờ nhớ <small>M</small></h2><span class="count" id="mCount"></span></div>
+        <div class="flag-grid" id="ioM"></div>
+      </section>
+
+      <section class="card span-8">
+        <div class="card-head">
+          <h2>Tín hiệu Analog thời gian thực</h2>
+          <div class="legend" id="legend"></div>
+        </div>
+        <div class="analog-row" id="analog"></div>
+        <canvas id="trend" height="200"></canvas>
+      </section>
+
+      <section class="card span-4">
+        <div class="card-head">
+          <h2>Nhật ký sự kiện I/O</h2>
+          <div class="row-gap">
+            <button class="btn tiny ghost" data-export="events">⬇ CSV</button>
+            <button class="btn tiny ghost" id="clearLog">Xoá tạm</button>
+          </div>
+        </div>
+        <ul class="log" id="log"></ul>
+      </section>
+    </main>
+
+    <!-- ==================== TAB 3: CẢNH BÁO ==================== -->
+    <main id="viewAlarms" class="grid hidden">
+      <section class="card span-12">
+        <div class="card-head">
+          <div>
+            <h2>Trung tâm Cảnh báo Hệ thống</h2>
+            <p class="sub-desc">Tự động giám sát trạng thái máy thổi khí, mực nước Hố Gom / Bể MBR và kết nối PLC</p>
+          </div>
+          <div class="row-gap">
+            <select id="alarmFilter" class="w-auto">
+              <option value="all">Tất cả lịch sử</option>
+              <option value="active">Đang kích hoạt</option>
+            </select>
+            <button class="btn tiny op-only" id="ackAllBtn">✓ Xác nhận tất cả</button>
+            <button class="btn tiny ghost" data-export="alarms">⬇ Xuất CSV</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Trạng thái</th>
+                <th>Mức độ</th>
+                <th>Nội dung cảnh báo</th>
+                <th>Điều kiện</th>
+                <th>Thời điểm xảy ra</th>
+                <th>Kết thúc</th>
+                <th>Xác nhận</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="alarmsTbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== TAB 4: GIỜ CHẠY & BÁO CÁO ==================== -->
+    <main id="viewReports" class="grid hidden">
+      <section class="card span-8">
+        <div class="card-head">
+          <div>
+            <h2>Thống kê Giờ chạy Thiết bị & Lịch Bảo trì</h2>
+            <p class="sub-desc">Theo dõi cân bằng tải bơm luân phiên và định mức giờ bảo trì định kỳ</p>
+          </div>
+          <div class="row-gap">
+            <button class="btn tiny ghost" data-export="runtime">⬇ Xuất CSV Giờ chạy</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Thiết bị</th>
+                <th>Địa chỉ</th>
+                <th>Trạng thái</th>
+                <th>Hôm nay</th>
+                <th>7 ngày</th>
+                <th>Tổng tích luỹ</th>
+                <th>Lần khởi động</th>
+                <th>Chu kỳ bảo trì</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="runtimeTbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card span-4">
+        <div class="card-head">
+          <h2>So sánh tải vận hành (giờ)</h2>
+          <select id="rtChartRange" class="w-auto">
+            <option value="total_sec">Tổng tích luỹ</option>
+            <option value="week_sec">7 ngày qua</option>
+            <option value="today_sec">Hôm nay</option>
+          </select>
+        </div>
+        <canvas id="runtimeChart" height="310"></canvas>
+      </section>
+
+      <section class="card span-7">
+        <div class="card-head">
+          <h2>Biểu đồ Lịch sử Analog (SQLite Historian)</h2>
+          <div class="row-gap">
+            <select id="histRange" class="w-auto">
+              <option value="15">15 phút qua</option>
+              <option value="60" selected>1 giờ qua</option>
+              <option value="360">6 giờ qua</option>
+              <option value="1440">24 giờ qua</option>
+            </select>
+            <button class="btn tiny ghost" id="reloadHistBtn">↻ Làm mới</button>
+          </div>
+        </div>
+        <canvas id="histChart" height="230"></canvas>
+      </section>
+
+      <section class="card span-5">
+        <div class="card-head">
+          <h2>Sổ giao ca & Nhật ký vận hành</h2>
+          <button class="btn tiny ghost" data-export="notes">⬇ CSV</button>
+        </div>
+        <form id="noteForm" class="note-form op-only">
+          <select id="noteCat" class="w-auto">
+            <option value="Giao ca">Giao ca</option>
+            <option value="Hoá chất">Hoá chất</option>
+            <option value="Bảo trì">Bảo trì</option>
+            <option value="Sự cố">Sự cố</option>
+          </select>
+          <input id="noteInput" placeholder="Ghi chú vận hành (vd: Đã châm 20L Javen bể hoá chất)…" required />
+          <button type="submit" class="btn primary tiny">Lưu</button>
+        </form>
+        <ul class="notes-list" id="notesList"></ul>
+      </section>
+    </main>
+
+    <!-- ==================== TAB 5: QUẢN TRỊ & BẢO MẬT (ADMIN) ==================== -->
+    <main id="viewAdmin" class="grid hidden">
+      <section class="card span-5">
+        <div class="card-head">
+          <div>
+            <h2>Quản lý Tài khoản & Phân quyền</h2>
+            <p class="sub-desc">Phân quyền 3 cấp, tự động thu hồi JWT khi khoá hoặc đổi quyền</p>
+          </div>
+          <button class="btn tiny ghost" id="backupCfgBtn">⬇ Sao lưu config.json</button>
+        </div>
+
+        <form id="addUserForm" class="user-form">
+          <div class="form-row">
+            <label>Tên đăng nhập<input id="nuUser" placeholder="vd: ca_chieu" required minlength="3" /></label>
+            <label>Họ tên / Ca trực<input id="nuName" placeholder="vd: Nguyễn Văn A" required /></label>
+          </div>
+          <div class="form-row">
+            <label>Mật khẩu khởi tạo<input id="nuPass" type="password" placeholder="Tối thiểu 6 ký tự" required minlength="6" /></label>
+            <label>Vai trò
+              <select id="nuRole">
+                <option value="viewer">Viewer (Chỉ xem)</option>
+                <option value="operator" selected>Operator (Vận hành)</option>
+                <option value="admin">Admin (Quản trị)</option>
+              </select>
+            </label>
+          </div>
+          <button type="submit" class="btn primary tiny">+ Tạo tài khoản mới</button>
+        </form>
+
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Tài khoản</th>
+                <th>Vai trò</th>
+                <th>Trạng thái</th>
+                <th>Đăng nhập cuối</th>
+                <th>Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="usersTbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card span-7">
+        <div class="card-head">
+          <div>
+            <h2>Nhật ký Bảo mật & Truy vết Điều khiển (Audit Log)</h2>
+            <p class="sub-desc">Ghi nhận mọi lượt đăng nhập, lệnh ghi PLC, xác nhận cảnh báo và thay đổi cấu hình</p>
+          </div>
+          <div class="row-gap">
+            <select id="auditFilter" class="w-auto">
+              <option value="">Tất cả hành động</option>
+              <option value="plc_write">Lệnh điều khiển PLC</option>
+              <option value="login">Đăng nhập thành công</option>
+              <option value="login_fail">Đăng nhập thất bại</option>
+              <option value="alarm_ack">Xác nhận cảnh báo</option>
+              <option value="maintenance">Bảo trì thiết bị</option>
+              <option value="config_save">Thay đổi cấu hình</option>
+            </select>
+            <button class="btn tiny ghost" id="reloadAuditBtn">↻</button>
+            <button class="btn tiny ghost" data-export="audit">⬇ Xuất CSV</button>
+          </div>
+        </div>
+        <div class="table-wrap max-h-520">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Thời gian</th>
+                <th>Người dùng</th>
+                <th>Vai trò</th>
+                <th>Địa chỉ IP</th>
+                <th>Hành động</th>
+                <th>Chi tiết</th>
+              </tr>
+            </thead>
+            <tbody id="auditTbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <div class="banner hidden" id="banner"></div>
+
+    <!-- ======================== NGĂN CÀI ĐẶT HỆ THỐNG ======================== -->
+    <div class="drawer-bg hidden" id="drawerBg"></div>
+    <aside class="drawer" id="drawer">
+      <div class="drawer-head">
+        <h2>Cài đặt Hệ thống (Admin)</h2>
+        <button class="btn ghost tiny" id="closeDrawer">✕</button>
+      </div>
+      <div class="drawer-body">
+        <h3>Kết nối PLC</h3>
+        <div class="form-row">
+          <label>Tên trạm<input id="cfgName" /></label>
+          <label>Địa chỉ IP<input id="cfgIp" class="mono" /></label>
+        </div>
+        <div class="form-row">
+          <label>TSAP PC (local)<input id="cfgTl" class="mono" /></label>
+          <label>TSAP LOGO (remote)<input id="cfgTr" class="mono" /></label>
+          <label>Chu kỳ đọc (ms)<input id="cfgPoll" type="number" min="100" /></label>
+        </div>
+
+        <h3>Số lượng kênh hiển thị</h3>
+        <div class="form-row" id="cfgCounts"></div>
+
+        <h3>Sơ đồ công nghệ</h3>
+        <p class="muted">Gán ngõ ra/phao (Q/I), ngõ báo lỗi quá tải (I1..I12) và bit lệnh V cho từng thiết bị.</p>
+        <div class="proc-head"><span>Thiết bị</span><span>Ngõ ra / Phao</span><span>Báo lỗi</span><span>Bit lệnh</span></div>
+        <div id="cfgProcess"></div>
+
+        <h3>Luật cảnh báo tự động</h3>
+        <p class="muted">Biểu thức dùng I1..I24, Q1..Q20, M1..M64, AI1..AI8 cùng <code>== != &gt; &lt; and or not</code>.</p>
+        <div id="cfgAlarms"></div>
+        <button class="btn ghost tiny" id="addAlarmRule">+ Thêm luật cảnh báo</button>
+
+        <h3>Nút điều khiển <small class="muted">(ghi bit vùng V)</small></h3>
+        <div id="cfgControls"></div>
+        <button class="btn ghost tiny" id="addControl">+ Thêm nút</button>
+
+        <h3>Giá trị cài đặt <small class="muted">(ghi word VW)</small></h3>
+        <div id="cfgSetpoints"></div>
+        <button class="btn ghost tiny" id="addSetpoint">+ Thêm setpoint</button>
+
+        <h3>Tên gọi tín hiệu</h3>
+        <div class="label-grid" id="cfgLabels"></div>
+
+        <div class="note">
+          <b>Cách nối với chương trình LOGO!</b><br />
+          Trong LOGO!Soft Comfort, thêm khối <b>Network Input (NI)</b> trỏ tới đúng địa chỉ V (ví dụ <code>V0.0</code>)
+          rồi nối vào logic. Không ghi trực tiếp Q vì chương trình PLC sẽ ghi đè mỗi chu kỳ quét.
+        </div>
+      </div>
+      <div class="drawer-foot">
+        <button class="btn ghost" id="cancelCfg">Huỷ</button>
+        <button class="btn primary" id="saveCfg">Lưu cấu hình</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ======================== MODAL ĐỔI MẬT KHẨU ======================== -->
+  <div class="modal-bg hidden" id="pwModal">
+    <div class="modal-card">
+      <div class="card-head">
+        <h2>🔑 Đổi mật khẩu tài khoản</h2>
+        <button class="btn ghost tiny" id="closePwModal">✕</button>
+      </div>
+      <form id="pwForm">
+        <label>Mật khẩu hiện tại
+          <input type="password" id="oldPwInput" required autocomplete="current-password" />
+        </label>
+        <label>Mật khẩu mới (tối thiểu 6 ký tự)
+          <input type="password" id="newPwInput" required minlength="6" autocomplete="new-password" />
+        </label>
+        <label>Nhập lại mật khẩu mới
+          <input type="password" id="newPwConfirm" required minlength="6" autocomplete="new-password" />
+        </label>
+        <div class="modal-foot">
+          <button type="button" class="btn ghost" id="cancelPwBtn">Huỷ</button>
+          <button type="submit" class="btn primary">Cập nhật mật khẩu</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ======================== MODAL GHI NHẬN BẢO TRÌ ======================== -->
+  <div class="modal-bg hidden" id="maintModal">
+    <div class="modal-card">
+      <div class="card-head">
+        <h2 id="maintModalTitle">🔧 Ghi nhận bảo trì thiết bị</h2>
+        <button class="btn ghost tiny" id="closeMaintModal">✕</button>
+      </div>
+      <form id="maintForm">
+        <input type="hidden" id="maintDevId" />
+        <label>Nội dung bảo trì đã thực hiện
+          <input id="maintNoteInput" value="Bảo trì định kỳ, kiểm tra dầu & cách điện" required />
+        </label>
+        <label>Chu kỳ bảo trì tiếp theo (giờ vận hành)
+          <input type="number" id="maintLimitInput" min="10" max="50000" step="10" value="500" required />
+        </label>
+        <div class="modal-foot">
+          <button type="button" class="btn ghost" id="cancelMaintBtn">Huỷ</button>
+          <button type="submit" class="btn primary">Đặt lại bộ đếm bảo trì</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="/static/scada.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,43 @@
+services:
+  scada:
+    build: .
+    container_name: logo-scada
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Ho_Chi_Minh
+      - JWT_SECRET=${JWT_SECRET:-}
+    volumes:
+      - ./data:/app/data
+      - ./config.json:/app/config.json
+    ports:
+      - "${SCADA_PORT:-8000}:8000"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: logo-scada-proxy
+    restart: unless-stopped
+    depends_on:
+      - scada
+    environment:
+      - SCADA_CADDY_HOST=${SCADA_CADDY_HOST:-:80}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  # Tự động kích hoạt khi điền CLOUDFLARE_TUNNEL_TOKEN trong .env (tên miền HTTPS cố định qua Internet/4G không cần mở port)
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: logo-scada-tunnel
+    restart: unless-stopped
+    profiles: ["tunnel"]
+    depends_on:
+      - scada
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:-}
+
+volumes:
+  caddy_data:
+  caddy_config:
