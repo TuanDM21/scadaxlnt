@@ -16,7 +16,13 @@ git clone https://github.com/TuanDM21/scadaxlnt.git && cd scadaxlnt && ./setup.s
   3. Nếu server là **Ubuntu/Debian Linux không có Docker**: tự tạo `.venv`, cài thư viện, mở cổng `80` và đăng ký dịch vụ hệ thống `systemd` (`logo-scada.service`, chạy ngầm 24/7) + quảng bá tên miền mDNS `http://scadaxlnt.local`.
 - Mọi máy tính / điện thoại trong mạng LAN vào thẳng: **`http://scadaxlnt.local`** hoặc **`http://10.0.10.44`** (không cần gõ `:8000`).
 
-### Trường hợp B: Gắn tên miền HTTPS cố định xem từ mọi nơi (4G / Internet) qua Cloudflare Tunnel
+### Trường hợp B: Tên miền `HTTPS` cố định miễn phí trọn đời qua 4G / Internet (không cần mua domain, không mở port)
+Tự cài Tailscale, đặt tên máy cố định `scadaxlnt` và cấp chứng chỉ SSL `https://scadaxlnt.<tai-khoan>.ts.net`:
+```bash
+git clone https://github.com/TuanDM21/scadaxlnt.git && cd scadaxlnt && ./setup.sh --tailscale
+```
+
+### Trường hợp C: Dùng tên miền riêng của công ty (`.com` / `.vn`) qua Cloudflare Tunnel
 Không cần IP tĩnh, không cần mở port trên Router/Modem tại trạm:
 ```bash
 git clone https://github.com/TuanDM21/scadaxlnt.git && cd scadaxlnt && ./setup.sh --domain scadaxlnt.tenmien.com --tunnel <CLOUDFLARE_TUNNEL_TOKEN>

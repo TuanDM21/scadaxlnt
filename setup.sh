@@ -15,14 +15,16 @@ PROJECT_DIR="$(pwd)"
 DOMAIN_ARG=""
 TUNNEL_ARG=""
 PORT_ARG=""
+USE_TAILSCALE=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --domain) DOMAIN_ARG="${2:-}"; shift 2 ;;
-    --tunnel) TUNNEL_ARG="${2:-}"; shift 2 ;;
-    --port)   PORT_ARG="${2:-}"; shift 2 ;;
+    --domain)    DOMAIN_ARG="${2:-}"; shift 2 ;;
+    --tunnel)    TUNNEL_ARG="${2:-}"; shift 2 ;;
+    --port)      PORT_ARG="${2:-}"; shift 2 ;;
+    --tailscale) USE_TAILSCALE=1; shift ;;
     -h|--help)
-      echo "Cách dùng: ./setup.sh [--domain <ten-mien>] [--tunnel <cloudflare-token>] [--port <cong>]"
+      echo "Cách dùng: ./setup.sh [--domain <ten-mien>] [--tunnel <cloudflare-token>] [--tailscale] [--port <cong>]"
       exit 0 ;;
     *) echo "Tham số không hợp lệ: $1"; exit 1 ;;
   esac
@@ -82,11 +84,11 @@ fi
 set_env "SCADA_CADDY_HOST" "$CADDY_HOST"
 export SCADA_CADDY_HOST="$CADDY_HOST"
 
-# 2. Đăng ký tên miền nội bộ cố định mDNS (.local) trên Linux nếu có quyền sudo
+# 2. Đăng ký tên miền nội bộ cố định mDNS (.local) trên Linux
 setup_mdns_linux() {
   if [[ "$(uname -s)" == "Linux" && "$SCADA_DOMAIN" == *.local ]]; then
     local short_host="${SCADA_DOMAIN%.local}"
-    if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+    if command -v sudo >/dev/null 2>&1; then
       echo "→ Cấu hình tên miền nội bộ cố định mDNS: http://${SCADA_DOMAIN}"
       if ! command -v avahi-daemon >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
         sudo apt-get update -qq && sudo apt-get install -y -qq avahi-daemon >/dev/null || true
@@ -194,11 +196,27 @@ LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || ipconfig getifaddr en0 2
 PORT_SUFFIX=""
 [[ "$CHECK_PORT" != "80" && "$CHECK_PORT" != "443" ]] && PORT_SUFFIX=":${CHECK_PORT}"
 
+# 5. (Tuỳ chọn) Cấp tên miền HTTPS cố định miễn phí trọn đời qua Tailscale Funnel (không cần mua domain, không mở port)
+TS_URL=""
+if [[ "$USE_TAILSCALE" -eq 1 ]]; then
+  echo "→ Đang thiết lập tên miền HTTPS cố định miễn phí qua Tailscale..."
+  if ! command -v tailscale >/dev/null 2>&1; then
+    curl -fsSL https://tailscale.com/install.sh | sh
+  fi
+  sudo tailscale up --hostname=scadaxlnt
+  sudo tailscale funnel --bg "${CHECK_PORT}" || sudo tailscale serve --bg "${CHECK_PORT}" || true
+  TS_DNS="$(tailscale status --json 2>/dev/null | python3 -c 'import sys,json; print(json.load(sys.stdin).get("Self",{}).get("DNSName","").rstrip("."))' 2>/dev/null || true)"
+  [[ -n "$TS_DNS" ]] && TS_URL="https://${TS_DNS}"
+fi
+
 echo ""
 echo "✅ CÀI ĐẶT HOÀN TẤT (Chế độ: ${DEPLOY_MODE})"
 echo "------------------------------------------------------------"
 echo "  • Truy cập theo IP LAN   : http://${LAN_IP}${PORT_SUFFIX}"
-echo "  • Tên miền cố định       : ${ACCESS_SCHEME}://${SCADA_DOMAIN}${PORT_SUFFIX}"
+echo "  • Tên miền LAN cố định   : ${ACCESS_SCHEME}://${SCADA_DOMAIN}${PORT_SUFFIX}"
+if [[ -n "$TS_URL" ]]; then
+  echo "  • Tên miền HTTPS cố định : ${TS_URL} (Tailscale 4G/Internet)"
+fi
 if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN:-}" ]]; then
   echo "  • Truy cập Internet/4G   : https://${SCADA_DOMAIN} (Cloudflare Tunnel)"
 fi
