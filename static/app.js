@@ -462,28 +462,6 @@ function updateAlarmBanner() {
 }
 
 // ================================================================ Charts (Streaming Area & Load Bars)
-const acvWatermark = new Image();
-acvWatermark.src = "/static/acv-logo.png";
-acvWatermark.onload = () => {
-  if (activeView === "viewIO") drawTrend();
-  if (activeView === "viewReports") { drawRuntimeChart(); drawHistorianChart(); }
-};
-
-function drawCanvasBrand(g, w) {
-  if (!acvWatermark.complete || !acvWatermark.naturalWidth) return;
-  const bw = 58, bh = 20, x = w - bw - 8, y = 6;
-  g.save();
-  g.globalAlpha = 0.9;
-  g.fillStyle = "#f8fafc";
-  g.strokeStyle = "rgba(56, 189, 248, 0.45)";
-  g.lineWidth = 1;
-  g.beginPath();
-  g.roundRect(x, y, bw, bh, 5);
-  g.fill();
-  g.stroke();
-  g.drawImage(acvWatermark, x + 5, y + 3, bw - 10, bh - 6);
-  g.restore();
-}
 
 function hexToRgba(hex, alpha) {
   const n = parseInt(hex.replace("#", ""), 16);
@@ -547,7 +525,6 @@ function drawTrend() {
     pts.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
     g.stroke();
   });
-  drawCanvasBrand(g, w);
 }
 
 function drawRuntimeChart() {
@@ -596,7 +573,6 @@ function drawRuntimeChart() {
     g.font = "11px 'Fira Code', monospace";
     g.fillText(`${it.hrs.toFixed(2)}h`, labelW + barMax + 7, y + 14);
   });
-  drawCanvasBrand(g, w);
 }
 
 async function loadAndDrawHistorian() {
@@ -660,7 +636,6 @@ function drawHistorianChart() {
     });
     g.stroke();
   });
-  drawCanvasBrand(g, w);
 }
 
 $("#clearLog").onclick = () => renderLog([]);

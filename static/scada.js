@@ -165,24 +165,10 @@
       </filter>
     </defs>
 
-    <!-- 0. Bảng tên kỹ thuật P&ID ACV (vùng thoáng phía trên trung tâm sơ đồ) -->
-    <g class="svg-titleblock" transform="translate(930 16)">
-      <rect x="0" y="0" width="268" height="60" rx="11" fill="#f8fafc" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1.5"/>
-      <image href="/static/acv-logo.png" x="14" y="9" width="104" height="28" preserveAspectRatio="xMidYMid meet"/>
-      <line x1="128" y1="10" x2="128" y2="50" stroke="#cbd5e1" stroke-width="1.2"/>
-      <text x="138" y="26" fill="#0f172a" font-size="11.5" font-weight="700">TRẠM XLNT T1</text>
-      <text x="138" y="43" fill="#475569" font-size="9.5" font-family="Fira Code, monospace" font-weight="600">LOGO! 8 · P&amp;ID</text>
-      <text x="14" y="49" fill="#334155" font-size="8.8" font-weight="600">CẢNG HÀNG KHÔNG VIỆT NAM</text>
-    </g>
-
-    <!-- 1. Khung nhà Trạm XLNT T1 + Biển hiệu ACV trên mái nhà trạm -->
+    <!-- 1. Khung nhà Trạm XLNT T1 -->
     <path d="M1036,320 L1320,172 L1604,320" class="house"/>
     <path d="M1062,350 V684 H1576 V350" class="house"/>
-    <g class="house-brand" transform="translate(1248 242)">
-      <rect x="0" y="0" width="144" height="44" rx="9" fill="#f8fafc" stroke="#22c55e" stroke-opacity="0.6" stroke-width="2"/>
-      <image href="/static/acv-logo.png" x="12" y="6" width="120" height="32" preserveAspectRatio="xMidYMid meet"/>
-    </g>
-    <text x="1320" y="714" class="tank-label big house-label">ACV · Trạm XLNT T1</text>
+    <text x="1320" y="714" class="tank-label big house-label">Trạm XLNT T1</text>
 
     <!-- 2. Ống thông bể + nền bể & lớp nước -->
     ${pipe("M530,138 H595", "water link", [])}
@@ -433,10 +419,7 @@
     if (rebuild || renderedId !== selected) {
       renderedId = selected;
       box.innerHTML = `<div class="ih">
-          <div class="ih-brand">
-            <span class="acv-plaque xs"><img src="/static/acv-logo.png" alt="ACV" class="acv-logo" /></span>
-            <b>${esc(d.name)}</b>
-          </div>
+          <b>${esc(d.name)}</b>
           <button type="button" class="x" id="infoClose" aria-label="Đóng thông tin thiết bị">
             <svg class="ico-xs" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
