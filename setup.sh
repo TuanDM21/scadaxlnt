@@ -247,7 +247,7 @@ for _ in {1..15}; do
   sleep 1
 done
 
-LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || ipconfig getifaddr en0 2>/dev/null || echo '10.0.10.44')"
+LAN_IP="$(python3 -c 'import socket; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.connect(("10.0.10.76",102)); print(s.getsockname()[0]); s.close()' 2>/dev/null || echo '10.0.10.44')"
 PORT_SUFFIX=""
 [[ "$CHECK_PORT" != "80" && "$CHECK_PORT" != "443" ]] && PORT_SUFFIX=":${SCADA_PORT}"
 

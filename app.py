@@ -450,7 +450,7 @@ class Hub:
             else:
                 self.active_alarms[rid]["target"] = target_map.get(rid, "")
 
-    def build(self, vm: bytearray, vu: bytearray, dt: float) -> dict:
+    def build(self, vm: bytearray, vu: bytearray) -> dict:
         now = time.time()
         c = {k: min(int(v), MAX[k]) for k, v in self.cfg["counts"].items()}
         off = lambda k: VM[k] - VM_BLOCK_START  # noqa: E731
@@ -465,7 +465,6 @@ class Hub:
         st = {
             "connected": True,
             "sim": self.link.sim,
-            "latency_ms": round(dt * 1000, 1),
             "cycles": self.cycles,
             "time": datetime.now().strftime("%H:%M:%S"),
             "I": full["I"][:c["I"]],
@@ -578,7 +577,7 @@ class Hub:
             try:
                 vm, vu = self.link.poll(self.cfg)
                 self.cycles += 1
-                self.state = self.build(vm, vu, time.perf_counter() - t0)
+                self.state = self.build(vm, vu)
                 if was_connected is not True:
                     self.log("sys", "Đã kết nối PLC " + ("(giả lập)" if self.link.sim else self.cfg["plc"]["ip"]))
                 was_connected = True

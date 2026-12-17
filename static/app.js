@@ -359,7 +359,6 @@ function update(msg) {
   const pill = $("#connPill");
   pill.className = "pill " + (s.connected ? (s.sim ? "sim" : "ok") : "bad");
   $("#connText").textContent = s.connected ? (s.sim ? "Giả lập" : "Đã kết nối") : "Mất kết nối";
-  $("#latency").textContent = s.connected ? `${s.latency_ms} ms` : "–";
   $("#clock").textContent = s.time || "–";
 
   const banner = $("#banner");
@@ -1090,7 +1089,7 @@ $("#testVBtn").onclick = async () => {
     box.textContent = `✗ Không ghi được xuống PLC: ${d.detail || "Đối chiếu bit thất bại"}`;
     return;
   }
-  box.textContent = `✓ Đường truyền ghi 2 chiều hoạt động tốt! Đã ghi & đọc đối chiếu thành công tại ${d.address} (phản hồi khứ hồi ${d.roundtrip_ms} ms, đã hoàn trả trạng thái gốc).`;
+  box.textContent = `✓ Đường truyền ghi 2 chiều hoạt động tốt! Đã ghi & đọc đối chiếu thành công tại ${d.address} (${d.roundtrip_ms} ms, đã hoàn trả trạng thái gốc).`;
 };
 
 async function loadSchedules() {
