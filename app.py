@@ -1,7 +1,7 @@
-"""LOGO! 8 SCADA Dashboard - Secure Backend.
+"""LOGO! 8 SCADA Dashboard - Secure Read-Only Monitoring Backend.
 
-Đọc/ghi PLC Siemens LOGO! 8 qua S7 (snap7), xác thực JWT phân quyền RBAC,
-cảnh báo thời gian thực, đếm giờ vận hành thiết bị, lưu trữ SQLite & xuất CSV.
+Giám sát thời gian thực PLC Siemens LOGO! 8 qua S7 (snap7), xác thực JWT phân quyền RBAC,
+cảnh báo sự cố tự động, đếm giờ vận hành thiết bị, lưu trữ SQLite & xuất CSV.
 Chạy:  .venv/bin/python app.py        (thêm --sim để chạy giả lập không cần PLC)
 """
 from __future__ import annotations
@@ -44,9 +44,7 @@ CONFIG_PATH = BASE / "config.json"
 # Bản đồ vùng nhớ VM của LOGO! 8 (DB1)
 VM = {"I": 1024, "AI": 1032, "Q": 1064, "AQ": 1072, "M": 1104, "AM": 1118}
 VM_BLOCK_START, VM_BLOCK_LEN = 1024, 126          # 1024..1149 đọc 1 lần
-V_USER_LEN = 64                                    # VB0..VB63 cho nút điều khiển / setpoint
 MAX = {"I": 24, "Q": 20, "M": 64, "AI": 8, "AQ": 8, "AM": 16}
-ADDR_RE = re.compile(r"^V(\d+)\.([0-7])$|^VW(\d+)$|^VB(\d+)$", re.I)
 
 ALL_TAGS = {
     *(f"I{i}" for i in range(1, MAX["I"] + 1)),
@@ -64,22 +62,6 @@ def load_config() -> dict:
 
 def save_config(cfg: dict) -> None:
     CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def parse_v(addr: str) -> tuple[str, int, int]:
-    """Trả về (kind, byte, bit). kind: bit|byte|word. Chỉ cho phép vùng V0..V849."""
-    m = ADDR_RE.match(addr.strip())
-    if not m:
-        raise ValueError(f"Địa chỉ không hợp lệ: {addr}")
-    if m.group(1) is not None:
-        kind, byte, bit = "bit", int(m.group(1)), int(m.group(2))
-    elif m.group(3) is not None:
-        kind, byte, bit = "word", int(m.group(3)), 0
-    else:
-        kind, byte, bit = "byte", int(m.group(4)), 0
-    if byte > 849:
-        raise ValueError("Chỉ được ghi vùng V0..V849")
-    return kind, byte, bit
 
 
 # ---------------------------------------------------------------- Safe Alarm Expression Evaluator
@@ -162,7 +144,6 @@ class PLCLink:
         self.client = None
         self.connected = False
         self.last_error = ""
-        self.sim_v = bytearray(V_USER_LEN)
         self.sim_t0 = time.time()
 
     def _connect(self, cfg: dict):
@@ -195,17 +176,7 @@ class PLCLink:
 
         return self.client.read_area(Area.DB, 1, start, n)
 
-    def _write(self, start: int, data: bytearray):
-        if self.sim:
-            self.sim_v[start:start + len(data)] = data
-            return
-        from snap7.type import Area
-
-        self.client.write_area(Area.DB, 1, start, data)
-
     def _sim_read(self, start: int, n: int) -> bytearray:
-        if start < VM_BLOCK_START:
-            return bytearray(self.sim_v[start:start + n])
         t = time.time() - self.sim_t0
         b = bytearray(VM_BLOCK_LEN)
         ph = int(t) % 20
@@ -230,31 +201,11 @@ class PLCLink:
         b[94:96] = int(t % 32000).to_bytes(2, "big")
         return b[start - VM_BLOCK_START:start - VM_BLOCK_START + n]
 
-    def poll(self, cfg: dict) -> tuple[bytearray, bytearray]:
+    def poll(self, cfg: dict) -> bytearray:
         with self.lock:
             if not self.connected:
                 self._connect(cfg)
-            vm = self._read(VM_BLOCK_START, VM_BLOCK_LEN)
-            vu = self._read(0, V_USER_LEN)
-            return vm, vu
-
-    def write(self, addr: str, value: int):
-        kind, byte, bit = parse_v(addr)
-        with self.lock:
-            if not self.connected:
-                raise RuntimeError("Chưa kết nối PLC")
-            try:
-                if kind == "bit":
-                    cur = self._read(byte, 1)[0]
-                    cur = cur | (1 << bit) if value else cur & ~(1 << bit)
-                    self._write(byte, bytearray([cur & 0xFF]))
-                elif kind == "byte":
-                    self._write(byte, bytearray([int(value) & 0xFF]))
-                else:
-                    self._write(byte, bytearray(int(value).to_bytes(2, "big", signed=True)))
-            except Exception as e:
-                self._drop(e)
-                raise
+            return self._read(VM_BLOCK_START, VM_BLOCK_LEN)
 
 
 # --------------------------------------------------------------------------- State & SCADA Engine
@@ -264,20 +215,6 @@ def bits(buf: bytearray, offset: int, count: int) -> list[int]:
 
 def words(buf: bytearray, offset: int, count: int) -> list[int]:
     return [int.from_bytes(buf[offset + i * 2:offset + i * 2 + 2], "big", signed=True) for i in range(count)]
-
-
-def read_user(vu: bytearray, addr: str) -> int | None:
-    try:
-        kind, byte, bit = parse_v(addr)
-    except ValueError:
-        return None
-    if byte + (2 if kind == "word" else 1) > len(vu):
-        return None
-    if kind == "bit":
-        return (vu[byte] >> bit) & 1
-    if kind == "byte":
-        return vu[byte]
-    return int.from_bytes(vu[byte:byte + 2], "big", signed=True)
 
 
 def dev_signal_val(full: dict, addr: str) -> int:
@@ -312,12 +249,10 @@ class Hub:
         self.last_analog_ts: float = 0.0
         self.last_prune_ts: float = time.time()
 
-        # Alarm & control timer engine state
+        # Alarm engine state
         self.cond_since: dict[str, float] = {}
         self.active_alarms: dict[str, dict] = self.db.open_or_get_active_alarms()
         self.last_env: dict[str, int | float] = {}
-        self.timed_off: dict[str, float] = {}
-        self.last_sched_ts: float = 0.0
 
         self.clients: set[WebSocket] = set()
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -393,7 +328,7 @@ class Hub:
             if now - since >= 5.0 and off_id not in self.active_alarms:
                 al = self.db.trigger_alarm(
                     off_id, "Mất kết nối tới PLC LOGO! 8", "critical",
-                    f"Không phản hồi từ {self.cfg['plc']['ip']}"
+                    f"Mất kết nối S7 tới {self.cfg['plc']['ip']}"
                 )
                 self.active_alarms[off_id] = al
                 self.log("alm", "CẢNH BÁO: Mất kết nối tới PLC", off_id)
@@ -450,7 +385,7 @@ class Hub:
             else:
                 self.active_alarms[rid]["target"] = target_map.get(rid, "")
 
-    def build(self, vm: bytearray, vu: bytearray) -> dict:
+    def build(self, vm: bytearray) -> dict:
         now = time.time()
         c = {k: min(int(v), MAX[k]) for k, v in self.cfg["counts"].items()}
         off = lambda k: VM[k] - VM_BLOCK_START  # noqa: E731
@@ -473,19 +408,7 @@ class Hub:
             "AI": full["AI"][:c["AI"]],
             "AQ": full["AQ"][:c["AQ"]],
             "AM": full["AM"][:c["AM"]],
-            "controls": [read_user(vu, x["address"]) for x in self.cfg.get("controls", [])],
-            "setpoints": [read_user(vu, x["address"]) for x in self.cfg.get("setpoints", [])],
             "full": {"I": full["I"], "Q": full["Q"], "M": full["M"]},
-            "dev_ctrl": {
-                k: read_user(vu, d["ctrl"])
-                for k, d in self.cfg.get("process", {}).get("devices", {}).items()
-                if d.get("ctrl")
-            },
-            "timers": {
-                k: max(1, int(round(exp - now)))
-                for k, exp in list(self.timed_off.items())
-                if exp > now
-            },
         }
         for area in ("I", "Q", "M"):
             for i, v in enumerate(st[area]):
@@ -494,7 +417,7 @@ class Hub:
                     self.log(area, f"{self.label(k)} → {'BẬT' if v else 'TẮT'}", k)
                 self.prev[k] = v
 
-        # Build flat tag map for alarm rules, interlocks & historian
+        # Build flat tag map for alarm rules & historian
         env: dict[str, int | float] = {}
         for area in ("I", "Q", "M", "AI", "AQ", "AM"):
             for idx, val in enumerate(full[area]):
@@ -503,7 +426,6 @@ class Hub:
 
         self._update_runtime(full, now)
         self._eval_alarms(True, env, now)
-        self._tick_timers_and_schedules(now)
 
         if now - self.last_analog_ts >= 5.0:
             analog_snap = {}
@@ -520,64 +442,14 @@ class Hub:
 
         return st
 
-    def _tick_timers_and_schedules(self, now: float):
-        # 1. Auto-off timers (Jog / chạy định thời)
-        for addr, exp in list(self.timed_off.items()):
-            if now >= exp:
-                self.timed_off.pop(addr, None)
-                try:
-                    self.link.write(addr, 0)
-                    self.log("cmd", f"[Hẹn giờ] Tự động ngắt {addr} = 0", addr)
-                except Exception as e:
-                    self.log("err", f"Lỗi tự ngắt {addr}: {e}", addr)
-
-        # 2. Daily/weekday schedules
-        if now - self.last_sched_ts < 5.0:
-            return
-        self.last_sched_ts = now
-        dt_now = datetime.now()
-        hm = dt_now.strftime("%H:%M")
-        wday = str(dt_now.weekday())  # 0=Mon..6=Sun
-        slot = dt_now.strftime("%Y-%m-%d %H:%M")
-        for sc in self.db.list_schedules():
-            if not sc["enabled"]:
-                continue
-            days = {d.strip() for d in sc["days"].split(",") if d.strip()}
-            if wday not in days or sc["time_hm"] != hm or sc.get("last_run_slot") == slot:
-                continue
-            addr = sc["address"].upper()
-            act = sc["action"]
-            try:
-                if act == "off":
-                    self.timed_off.pop(addr, None)
-                    self.link.write(addr, 0)
-                    desc = f"{addr} = 0 (Tắt)"
-                elif act == "timed":
-                    dur = max(1, min(3600, int(sc["duration_sec"] or 10)))
-                    self.link.write(addr, 1)
-                    self.timed_off[addr] = time.time() + dur
-                    desc = f"{addr} = 1 trong {dur}s"
-                elif act == "word":
-                    self.link.write(addr, int(sc["value"]))
-                    desc = f"{addr} = {sc['value']}"
-                else:  # 'on'
-                    self.link.write(addr, 1)
-                    desc = f"{addr} = 1 (Bật)"
-                self.db.mark_schedule_ran(sc["id"], slot)
-                self.log("cmd", f"[Lịch: {sc['name']}] {desc}", addr)
-                self.db.audit("scheduler", "system", "127.0.0.1", "schedule_run", f"{sc['name']}: {desc}")
-            except Exception as e:
-                self.db.mark_schedule_ran(sc["id"], slot)
-                self.log("err", f"[Lịch: {sc['name']}] Lỗi ghi {addr}: {e}", addr)
-
     def run(self):
         was_connected = None
         while True:
             t0 = time.perf_counter()
             try:
-                vm, vu = self.link.poll(self.cfg)
+                vm = self.link.poll(self.cfg)
                 self.cycles += 1
-                self.state = self.build(vm, vu)
+                self.state = self.build(vm)
                 if was_connected is not True:
                     self.log("sys", "Đã kết nối PLC " + ("(giả lập)" if self.link.sim else self.cfg["plc"]["ip"]))
                 was_connected = True
@@ -652,6 +524,8 @@ async def security_headers_middleware(request: Request, call_next):
     resp.headers["Referrer-Policy"] = "same-origin"
     if request.url.path.startswith("/api/"):
         resp.headers["Cache-Control"] = "no-store"
+    elif request.url.path == "/" or request.url.path.endswith((".js", ".css", ".html")):
+        resp.headers["Cache-Control"] = "no-cache, must-revalidate"
     return resp
 
 
@@ -689,28 +563,6 @@ class UpdateUserReq(BaseModel):
 
 class ResetPwReq(BaseModel):
     new_password: str
-
-
-class WriteReq(BaseModel):
-    address: str
-    value: int
-    pulse_ms: int | None = None
-    duration_sec: int | None = None
-    force: bool = False
-
-
-class ScheduleReq(BaseModel):
-    name: str
-    time_hm: str
-    days: str = "0,1,2,3,4,5,6"
-    address: str
-    action: str = "timed"
-    value: int = 1
-    duration_sec: int = 30
-
-
-class ScheduleToggleReq(BaseModel):
-    enabled: bool
 
 
 class MaintReq(BaseModel):
@@ -803,7 +655,7 @@ async def change_password(req: ChangePwReq, request: Request, user: dict = Depen
     return create_token_pair(updated)
 
 
-# --------------------------------------------------------------------------- SCADA Read & Control
+# --------------------------------------------------------------------------- SCADA Read & Config
 @app.get("/api/config")
 async def get_config(_user: dict = Depends(require_user)):
     return hub.cfg
@@ -811,17 +663,18 @@ async def get_config(_user: dict = Depends(require_user)):
 
 @app.put("/api/config")
 async def put_config(cfg: dict, request: Request, user: dict = Depends(require_admin)):
-    devs = [{"address": d["ctrl"]} for d in cfg.get("process", {}).get("devices", {}).values() if d.get("ctrl")]
-    for x in cfg.get("controls", []) + cfg.get("setpoints", []) + devs:
-        try:
-            parse_v(x["address"])
-        except (ValueError, KeyError) as e:
-            raise HTTPException(400, str(e))
     for rule in cfg.get("alarm_rules", []):
         try:
             eval_alarm_expr(rule.get("expr", ""), {}, validate_only=True)
         except ValueError as e:
             raise HTTPException(400, f"Cảnh báo '{rule.get('title', '')}': {e}")
+
+    cfg.pop("controls", None)
+    cfg.pop("setpoints", None)
+    for dev in cfg.get("process", {}).get("devices", {}).values():
+        dev.pop("ctrl", None)
+        dev.pop("interlock", None)
+        dev.pop("interlock_msg", None)
 
     plc_changed = cfg.get("plc") != hub.cfg.get("plc")
     hub.cfg = cfg
@@ -839,152 +692,6 @@ async def put_config(cfg: dict, request: Request, user: dict = Depends(require_a
 @app.get("/api/state")
 async def get_state(_user: dict = Depends(require_user)):
     return hub.payload_dict()
-
-
-@app.post("/api/write")
-async def write(req: WriteReq, request: Request, user: dict = Depends(require_operator)):
-    ip = get_client_ip(request)
-    addr = req.address.strip().upper()
-    # Kiểm tra khoá liên động mềm (Software Interlock) trước khi bật thiết bị
-    if req.value > 0 and not req.force and hub.state.get("connected"):
-        for dev in hub.cfg.get("process", {}).get("devices", {}).values():
-            if (dev.get("ctrl") or "").strip().upper() == addr and dev.get("interlock"):
-                try:
-                    ok = eval_alarm_expr(dev["interlock"], hub.last_env)
-                except Exception:
-                    ok = True
-                if not ok:
-                    msg = dev.get("interlock_msg") or f"Chưa thoả điều kiện liên động ({dev['interlock']})"
-                    raise HTTPException(409, f"Khoá liên động an toàn: {msg}")
-
-    try:
-        await asyncio.to_thread(hub.link.write, addr, req.value)
-        if req.value == 0:
-            hub.timed_off.pop(addr, None)
-        elif req.duration_sec and req.duration_sec > 0:
-            dur = min(int(req.duration_sec), 3600)
-            hub.timed_off[addr] = time.time() + dur
-        elif req.pulse_ms:
-            await asyncio.sleep(min(req.pulse_ms, 5000) / 1000)
-            await asyncio.to_thread(hub.link.write, addr, 0)
-
-        extra = (
-            f" (chạy định thời {min(int(req.duration_sec), 3600)}s)"
-            if (req.value > 0 and req.duration_sec)
-            else (f" (xung {req.pulse_ms} ms)" if req.pulse_ms else "")
-        ) + (" [BỎ QUA LIÊN ĐỘNG]" if req.force else "")
-        detail = f"Ghi {addr} = {req.value}{extra}"
-        hub.log("cmd", f"[{user['username']}] {detail}", addr)
-        get_db().audit(user["username"], user["role"], ip, "plc_write", detail)
-        hub.broadcast()
-        return {"ok": True}
-    except Exception as e:
-        hub.log("err", f"Lỗi ghi {addr}: {e}", addr)
-        get_db().audit(user["username"], user["role"], ip, "plc_write", f"{addr}={req.value}: {e}", "fail")
-        raise HTTPException(400, str(e))
-
-
-@app.post("/api/control/all-off")
-async def control_all_off(request: Request, user: dict = Depends(require_operator)):
-    ip = get_client_ip(request)
-    addrs = sorted({
-        d["ctrl"].strip().upper()
-        for d in hub.cfg.get("process", {}).get("devices", {}).values()
-        if d.get("ctrl")
-    })
-    hub.timed_off.clear()
-    errors = []
-    for a in addrs:
-        try:
-            await asyncio.to_thread(hub.link.write, a, 0)
-        except Exception as e:
-            errors.append(f"{a}: {e}")
-    if errors:
-        raise HTTPException(400, "; ".join(errors))
-    detail = f"Tắt toàn bộ {len(addrs)} bit điều khiển tay ({', '.join(addrs)})"
-    hub.log("cmd", f"[{user['username']}] {detail}", "ALL_OFF")
-    get_db().audit(user["username"], user["role"], ip, "plc_all_off", detail)
-    hub.broadcast()
-    return {"ok": True, "cleared": addrs}
-
-
-@app.post("/api/control/test-v")
-async def test_v_roundtrip(request: Request, user: dict = Depends(require_admin)):
-    """Kiểm tra ghi 2 chiều lên bit nháp V63.7 rồi khôi phục nguyên trạng."""
-    test_byte, test_bit = 63, 7
-    def _probe():
-        with hub.link.lock:
-            if not hub.link.connected:
-                raise RuntimeError("PLC chưa kết nối")
-            t0 = time.perf_counter()
-            orig = hub.link._read(test_byte, 1)[0]
-            flipped = orig ^ (1 << test_bit)
-            hub.link._write(test_byte, bytearray([flipped]))
-            readback = hub.link._read(test_byte, 1)[0]
-            hub.link._write(test_byte, bytearray([orig]))
-            restored = hub.link._read(test_byte, 1)[0]
-            ms = round((time.perf_counter() - t0) * 1000, 1)
-            ok = (readback == flipped) and (restored == orig)
-            return ok, ms, (flipped >> test_bit) & 1, (readback >> test_bit) & 1
-
-    try:
-        ok, ms, wrote_bit, read_bit = await asyncio.to_thread(_probe)
-    except Exception as e:
-        raise HTTPException(400, f"Lỗi kiểm tra ghi PLC: {e}")
-    get_db().audit(
-        user["username"], user["role"], get_client_ip(request),
-        "plc_test_v", f"Kiểm tra ghi/đọc V63.7: ok={ok}, {ms}ms"
-    )
-    return {"ok": ok, "roundtrip_ms": ms, "address": "V63.7", "wrote": wrote_bit, "readback": read_bit}
-
-
-@app.get("/api/schedules")
-async def get_schedules(_user: dict = Depends(require_user)):
-    return get_db().list_schedules()
-
-
-@app.post("/api/schedules")
-async def create_schedule(req: ScheduleReq, request: Request, user: dict = Depends(require_operator)):
-    try:
-        kind, _, _ = parse_v(req.address)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", req.time_hm.strip()):
-        raise HTTPException(400, "Giờ hẹn phải theo định dạng HH:MM (00:00 - 23:59)")
-    if req.action == "word" and kind != "word":
-        raise HTTPException(400, "Hành động ghi số nguyên cần địa chỉ VW (vd VW10)")
-    if req.action != "word" and kind != "bit":
-        raise HTTPException(400, "Hành động Bật/Tắt/Định thời cần địa chỉ bit V (vd V2.1)")
-    try:
-        sc = get_db().add_schedule(
-            req.name, req.time_hm, req.days, req.address, req.action, req.value, req.duration_sec
-        )
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    get_db().audit(
-        user["username"], user["role"], get_client_ip(request),
-        "schedule_create", f"{sc['name']} ({sc['time_hm']} -> {sc['address']})"
-    )
-    return sc
-
-
-@app.patch("/api/schedules/{sid}")
-async def patch_schedule(sid: int, req: ScheduleToggleReq, request: Request, user: dict = Depends(require_operator)):
-    sc = get_db().toggle_schedule(sid, req.enabled)
-    if not sc:
-        raise HTTPException(404, "Không tìm thấy lịch")
-    get_db().audit(
-        user["username"], user["role"], get_client_ip(request),
-        "schedule_toggle", f"{sc['name']}: enabled={sc['enabled']}"
-    )
-    return sc
-
-
-@app.delete("/api/schedules/{sid}")
-async def remove_schedule(sid: int, request: Request, user: dict = Depends(require_operator)):
-    get_db().delete_schedule(sid)
-    get_db().audit(user["username"], user["role"], get_client_ip(request), "schedule_delete", f"Xoá lịch #{sid}")
-    return {"ok": True}
 
 
 # --------------------------------------------------------------------------- Alarms, Runtime, Historian, Notes

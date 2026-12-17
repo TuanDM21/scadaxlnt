@@ -149,19 +149,6 @@ class Storage:
                 content TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_shift_ts ON shift_notes(ts DESC);
-
-            CREATE TABLE IF NOT EXISTS schedules (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                time_hm TEXT NOT NULL,
-                days TEXT NOT NULL DEFAULT '0,1,2,3,4,5,6',
-                address TEXT NOT NULL,
-                action TEXT NOT NULL,
-                value INTEGER NOT NULL DEFAULT 1,
-                duration_sec INTEGER NOT NULL DEFAULT 0,
-                enabled INTEGER NOT NULL DEFAULT 1,
-                last_run_slot TEXT
-            );
             """
         )
         self.conn.commit()
@@ -549,41 +536,3 @@ class Storage:
                 "SELECT * FROM shift_notes ORDER BY ts DESC LIMIT ?", (limit,)
             ).fetchall()
             return [dict(r) for r in rows]
-
-    # ---------------------------------------------------------------- Schedules
-    def list_schedules(self) -> list[dict]:
-        with self.lock:
-            rows = self.conn.execute("SELECT * FROM schedules ORDER BY time_hm ASC, id ASC").fetchall()
-            return [dict(r) for r in rows]
-
-    def add_schedule(
-        self, name: str, time_hm: str, days: str, address: str, action: str, value: int, duration_sec: int
-    ) -> dict:
-        if not name.strip():
-            raise ValueError("Tên lịch không được để trống")
-        with self.lock:
-            cur = self.conn.execute(
-                """INSERT INTO schedules (name, time_hm, days, address, action, value, duration_sec, enabled)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 1)""",
-                (name.strip(), time_hm.strip(), days.strip(), address.strip().upper(), action, int(value), max(0, int(duration_sec))),
-            )
-            self.conn.commit()
-            row = self.conn.execute("SELECT * FROM schedules WHERE id=?", (cur.lastrowid,)).fetchone()
-            return dict(row)
-
-    def toggle_schedule(self, sid: int, enabled: bool) -> dict | None:
-        with self.lock:
-            self.conn.execute("UPDATE schedules SET enabled=? WHERE id=?", (1 if enabled else 0, sid))
-            self.conn.commit()
-            row = self.conn.execute("SELECT * FROM schedules WHERE id=?", (sid,)).fetchone()
-            return dict(row) if row else None
-
-    def mark_schedule_ran(self, sid: int, slot: str):
-        with self.lock:
-            self.conn.execute("UPDATE schedules SET last_run_slot=? WHERE id=?", (slot, sid))
-            self.conn.commit()
-
-    def delete_schedule(self, sid: int):
-        with self.lock:
-            self.conn.execute("DELETE FROM schedules WHERE id=?", (sid,))
-            self.conn.commit()

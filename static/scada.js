@@ -1,13 +1,25 @@
-// Sơ đồ công nghệ Trạm XLNT – SVG động, cập nhật theo trạng thái PLC
+// Sơ đồ công nghệ Trạm XLNT T1 – SVG P&ID động + Bento KPIs + Ma trận Thiết bị (Read-Only SCADA)
 (() => {
   const NS = "http://www.w3.org/2000/svg";
-  let devs = {};            // id -> {name, addr, ctrl}
+  let devs = {};            // id -> {name, addr, fault}
   let onSince = {};
   let prevOn = {};
   let selected = null;
   let lastState = null;
   let lastRuntime = {};
   let lastAlarms = [];
+  let renderedId = null;
+
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[m]));
+
+  const KPI_ICONS = {
+    motors: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>`,
+    shield: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>`,
+    alert: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
+    wind: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2"/></svg>`,
+    wave: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/></svg>`,
+    layers: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>`,
+  };
 
   // ------------------------------------------------------------ shape helpers
   const tankPath = (x, y, w, h) =>
@@ -71,13 +83,13 @@
 
   const devTagText = (id, faulted = false) => {
     const d = devs[id] || {};
-    if (faulted && d.fault) return `⚠ LỖI ${d.fault}`;
+    if (faulted && d.fault) return `LỖI ${d.fault}`;
     return d.fault ? `${d.addr} · ${d.fault}` : (d.addr || "");
   };
 
   const devLabel = (id, x, y, anchor = "middle") =>
-    `<text x="${x}" y="${y}" text-anchor="${anchor}" class="dev-name">${devs[id]?.name || id}</text>
-     <text x="${x}" y="${y + 14}" text-anchor="${anchor}" class="dev-addr" id="addr-${id}">${devTagText(id)}</text>`;
+    `<text x="${x}" y="${y}" text-anchor="${anchor}" class="dev-name">${esc(devs[id]?.name || id)}</text>
+     <text x="${x}" y="${y + 14}" text-anchor="${anchor}" class="dev-addr" id="addr-${id}">${esc(devTagText(id))}</text>`;
 
   const led = (x, y) => `<circle cx="${x}" cy="${y}" r="5.5" class="led"/>`;
 
@@ -87,7 +99,6 @@
       ${[0, 120, 240].map((a) => `<path d="M${cx},${cy} L${cx + r * 0.88},${cy - r * 0.24}" transform="rotate(${a} ${cx} ${cy})" class="imp-blade"/>`).join("")}
     </g>`;
 
-  // bơm chìm
   function subPump(id, cx, cy, lx, ly, anchor = "middle") {
     return `<g class="dev" data-dev="${id}" id="dev-${id}">
       <rect x="${cx - 34}" y="${cy - 52}" width="68" height="82" fill="transparent"/>
@@ -103,7 +114,6 @@
     </g>`;
   }
 
-  // bơm ly tâm trục ngang (flip=true: đầu hút bên phải cho Bơm Rửa Màng)
   function hPump(id, cx, cy, flip = false) {
     const vx = flip ? cx + 30 : cx - 30;
     const bx = flip ? cx - 48 : cx - 12;
@@ -120,7 +130,6 @@
     </g>`;
   }
 
-  // máy thổi khí
   function blower(id, cx, cy) {
     return `<g class="dev" data-dev="${id}" id="dev-${id}">
       <rect x="${cx - 45}" y="${cy - 62}" width="90" height="110" fill="transparent"/>
@@ -136,7 +145,6 @@
     </g>`;
   }
 
-  // phao báo mức
   function float(id, cx, cy, lx, ly, anchor = "middle") {
     return `<g class="dev float" data-dev="${id}" id="dev-${id}">
       <rect x="${cx - 18}" y="${cy - 18}" width="36" height="36" fill="transparent"/>
@@ -148,7 +156,6 @@
     </g>`;
   }
 
-  // ------------------------------------------------------------ full diagram
   function svg() {
     return `<svg viewBox="0 0 1640 810" xmlns="${NS}" id="scadaSvg">
     <defs>
@@ -158,10 +165,24 @@
       </filter>
     </defs>
 
-    <!-- 1. Khung nhà Trạm XLNT T1 -->
+    <!-- 0. Bảng tên kỹ thuật P&ID ACV (vùng thoáng phía trên trung tâm sơ đồ) -->
+    <g class="svg-titleblock" transform="translate(930 16)">
+      <rect x="0" y="0" width="268" height="60" rx="11" fill="#f8fafc" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1.5"/>
+      <image href="/static/acv-logo.png" x="14" y="9" width="104" height="28" preserveAspectRatio="xMidYMid meet"/>
+      <line x1="128" y1="10" x2="128" y2="50" stroke="#cbd5e1" stroke-width="1.2"/>
+      <text x="138" y="26" fill="#0f172a" font-size="11.5" font-weight="700">TRẠM XLNT T1</text>
+      <text x="138" y="43" fill="#475569" font-size="9.5" font-family="Fira Code, monospace" font-weight="600">LOGO! 8 · P&amp;ID</text>
+      <text x="14" y="49" fill="#334155" font-size="8.8" font-weight="600">CẢNG HÀNG KHÔNG VIỆT NAM</text>
+    </g>
+
+    <!-- 1. Khung nhà Trạm XLNT T1 + Biển hiệu ACV trên mái nhà trạm -->
     <path d="M1036,320 L1320,172 L1604,320" class="house"/>
     <path d="M1062,350 V684 H1576 V350" class="house"/>
-    <text x="1320" y="714" class="tank-label big house-label">Trạm XLNT T1</text>
+    <g class="house-brand" transform="translate(1248 242)">
+      <rect x="0" y="0" width="144" height="44" rx="9" fill="#f8fafc" stroke="#22c55e" stroke-opacity="0.6" stroke-width="2"/>
+      <image href="/static/acv-logo.png" x="12" y="6" width="120" height="32" preserveAspectRatio="xMidYMid meet"/>
+    </g>
+    <text x="1320" y="714" class="tank-label big house-label">ACV · Trạm XLNT T1</text>
 
     <!-- 2. Ống thông bể + nền bể & lớp nước -->
     ${pipe("M530,138 H595", "water link", [])}
@@ -174,7 +195,7 @@
     ${basinFill("mbr", 835, 475, 195, 150)}
     ${tankFill("hc", 1475, 516, 80, 128)}
 
-    <!-- 3. Đường ống nước (hiển thị cả phần ống đứng trong bể) -->
+    <!-- 3. Đường ống nước -->
     ${pipe("M124,666 V634 H163 M202,666 V634 H163 M163,634 V44 H462 V126", "water", ["pump_hg1", "pump_hg2"])}
     ${pipe("M436,204 V24 H296 V356 H456 V448", "water", ["pump_dh"])}
     ${pipe("M718,506 V360 H850 V528", "water", ["pump_hk"])}
@@ -185,7 +206,7 @@
     ${pipe("M1440,584 V500 H984 V508", "water", ["pump_rm"])}
     ${pipe("M1527,494 H1594 V744", "water dose", ["pump_dl"])}
 
-    <!-- 4. Đường ống khí (nhánh chính + sục khí đáy bể) -->
+    <!-- 4. Đường ống khí -->
     ${pipe("M1155,366 V350 H1220 M1285,366 V350 H1220 M1220,350 V338 H408", "air", ["blower1", "blower2"])}
     ${pipe("M408,338 V572 M764,338 V572 M1016,338 V586 H892", "air", ["blower1", "blower2"])}
 
@@ -241,18 +262,15 @@
       ${devLabel("pump_dl", 1515, 452)}
     </g>
 
-    <!-- 7. Xả ra môi trường & chú thích -->
+    <!-- 7. Xả ra môi trường & chú thích đường ống -->
     <g class="env">
       <path d="M1594,756 c8,10 10,16 10,20 a10,10 0 0 1 -20,0 c0,-4 2,-10 10,-20z"/>
     </g>
     <text x="1594" y="798" class="tank-label env-label">Môi Trường</text>
 
-    <g class="legend-svg" transform="translate(1380 18)">
-      <line x1="0" x2="34" y1="8" y2="8" class="lg-air"/><text x="44" y="12">Ống dẫn khí</text>
-      <line x1="0" x2="34" y1="28" y2="28" class="lg-water"/><text x="44" y="32">Ống dẫn nước</text>
-      <circle cx="17" cy="48" r="6" class="lg-on"/><text x="44" y="52">Đang chạy / Phao báo (I13–I17)</text>
-      <circle cx="17" cy="68" r="6" class="lg-off"/><text x="44" y="72">Dừng</text>
-      <circle cx="17" cy="88" r="6" class="lg-flt"/><text x="44" y="92">Sự cố quá tải (I1–I12)</text>
+    <g class="legend-svg" transform="translate(1380 20)">
+      <line x1="0" x2="34" y1="8" y2="8" class="lg-air"/><text x="44" y="12">Ống cấp khí sục</text>
+      <line x1="0" x2="34" y1="28" y2="28" class="lg-water"/><text x="44" y="32">Ống dẫn nước / bùn</text>
     </g>
     </svg>`;
   }
@@ -274,6 +292,41 @@
     return `${h ? h + "h " : ""}${m}m ${s % 60}s`;
   };
 
+  function buildEquipMatrix() {
+    const wrap = document.getElementById("equipStrip");
+    if (!wrap) return;
+    wrap.innerHTML = Object.entries(devs).map(([id, d]) => {
+      const tag = d.fault ? `${d.addr} · ${d.fault}` : d.addr;
+      return `<button type="button" class="eq-tile" data-eq="${id}" id="eq-${id}">
+        <span class="eq-dot"></span>
+        <div class="eq-meta">
+          <div class="eq-name">${esc(d.name)}</div>
+          <div class="eq-sub"><span class="mono">${esc(tag)}</span><span id="eq-st-${id}">–</span></div>
+        </div>
+      </button>`;
+    }).join("");
+    wrap.querySelectorAll("[data-eq]").forEach((btn) => {
+      btn.onclick = () => select(selected === btn.dataset.eq ? null : btn.dataset.eq);
+    });
+  }
+
+  function updateEquipMatrix() {
+    for (const [id, d] of Object.entries(devs)) {
+      const tile = document.getElementById(`eq-${id}`);
+      if (!tile) continue;
+      const on = isOn(id), flt = isFault(id), isFloat = id.startsWith("float");
+      tile.classList.toggle("on", on && !flt);
+      tile.classList.toggle("fault", flt);
+      tile.classList.toggle("sel", selected === id);
+      const stEl = document.getElementById(`eq-st-${id}`);
+      if (stEl) {
+        if (flt) stEl.textContent = `Lỗi ${d.fault}`;
+        else if (isFloat) stEl.textContent = on ? "Mức cao" : "Mức thấp";
+        else stEl.textContent = on ? "Đang chạy" : "Dừng";
+      }
+    }
+  }
+
   // ------------------------------------------------------------ public API
   function build(cfg) {
     devs = cfg.process?.devices || {};
@@ -281,6 +334,7 @@
     document.querySelectorAll("#scadaSvg [data-dev]").forEach((g) =>
       g.addEventListener("click", (e) => { e.stopPropagation(); select(g.dataset.dev); }));
     document.getElementById("scadaSvg").addEventListener("click", () => select(null));
+    buildEquipMatrix();
     if (lastState) update(lastState, lastRuntime, lastAlarms);
   }
 
@@ -291,6 +345,7 @@
     const ok = !!state?.connected;
     document.getElementById("scadaStage").classList.toggle("offline", !ok);
     if (!ok) return;
+
     const alarmTargets = new Set(lastAlarms.map((a) => a.target).filter(Boolean));
     const now = Date.now();
     for (const id of Object.keys(devs)) {
@@ -308,6 +363,7 @@
       if (!on) delete onSince[id];
       prevOn[id] = on;
     }
+
     document.querySelectorAll("#scadaSvg .pipe").forEach((p) => {
       const ids = p.dataset.flow ? p.dataset.flow.split(",") : [];
       p.classList.toggle("on", ids.some(isOn));
@@ -324,6 +380,7 @@
     setLevel("hc", 0.56);
 
     renderKpis();
+    updateEquipMatrix();
     if (selected) renderInfo();
   }
 
@@ -332,8 +389,8 @@
     const run = pumps.filter(isOn).length;
     const faulted = pumps.filter(isFault);
     const fltKpi = faulted.length
-      ? [`⚠ ${faulted.length} lỗi: ${faulted.map((k) => devs[k].fault).join(", ")}`, "crit"]
-      : ["An toàn (0 sự cố)", "ok"];
+      ? [`${faulted.length} lỗi: ${faulted.map((k) => devs[k].fault).join(", ")}`, "crit", KPI_ICONS.alert]
+      : ["An toàn (0 sự cố)", "ok", KPI_ICONS.shield];
     const blowers = ["blower1", "blower2"].filter(isOn).map((k) => devs[k].name).join(", ") || "Đang dừng";
     const mbr = isOn("float_mbr_h")
       ? ["Mức cao (I17=1)", "warn"]
@@ -341,22 +398,25 @@
       ? [isOn("pump_hm1") || isOn("pump_hm2") ? "Đủ nước · Đang hút xả" : "Đủ nước (I16=1)", "ok"]
       : ["Mức thấp / Cạn (I16=0)", "warn"];
     const hg = isOn("float_hg") ? ["Có nước (I13=1)", "ok"] : ["Mức thấp (I13=0)", ""];
-    const k = [
-      ["Thiết bị đang chạy", `${run}/${pumps.length}`, run ? "ok" : ""],
-      ["Bảo vệ quá tải (I1–I12)", fltKpi[0], fltKpi[1]],
-      ["Máy thổi khí", blowers, /Đang dừng/.test(blowers) ? "warn" : "ok"],
-      ["Phao Hố Gom (I13)", hg[0], hg[1]],
-      ["Bể Màng MBR (I16/I17)", mbr[0], mbr[1]],
-    ];
-    document.getElementById("kpis").innerHTML = k.map(([t, v, c]) =>
-      `<div class="kpi ${c}"><span>${t}</span><b>${v}</b></div>`).join("");
-  }
 
-  let renderedId = null;
+    const k = [
+      ["Động cơ vận hành", `${run} / ${pumps.length} thiết bị`, run ? "ok" : "", KPI_ICONS.motors],
+      ["Bảo vệ quá tải (I1–I12)", fltKpi[0], fltKpi[1], fltKpi[2]],
+      ["Cụm máy thổi khí", blowers, /Đang dừng/.test(blowers) ? "warn" : "ok", KPI_ICONS.wind],
+      ["Phao Hố Gom (I13)", hg[0], hg[1], KPI_ICONS.wave],
+      ["Bể Màng MBR (I16/I17)", mbr[0], mbr[1], KPI_ICONS.layers],
+    ];
+    document.getElementById("kpis").innerHTML = k.map(([t, v, c, ico]) =>
+      `<div class="kpi ${c}">
+        <div class="kpi-ico">${ico}</div>
+        <div class="kpi-body"><span>${t}</span><b class="${/\d/.test(v) ? "mono" : ""}">${esc(v)}</b></div>
+      </div>`).join("");
+  }
 
   function select(id) {
     selected = id;
     document.querySelectorAll("#scadaSvg .dev").forEach((g) => g.classList.toggle("sel", g.dataset.dev === id));
+    document.querySelectorAll("#equipStrip .eq-tile").forEach((t) => t.classList.toggle("sel", t.dataset.eq === id));
     renderInfo(true);
   }
 
@@ -367,52 +427,43 @@
       box.classList.add("hidden");
       return;
     }
-    const d = devs[selected], on = isOn(selected), isFloat = selected.startsWith("float");
-    const st = isFloat ? (on ? "TÁC ĐỘNG (mức cao)" : "Không tác động") : on ? "ĐANG CHẠY" : "DỪNG";
-    const ctrlVal = lastState?.dev_ctrl?.[selected];
-    const tmrRem = d.ctrl ? lastState?.timers?.[d.ctrl.toUpperCase()] : null;
-    const hasPerm = typeof window.canOperate === "function" ? window.canOperate() : true;
-    const isUnl = typeof window.isUnlocked === "function" ? window.isUnlocked() : false;
-    const canCtl = !!(d.ctrl && hasPerm && isUnl);
-    const lockMsg = !hasPerm ? "Tài khoản Giám sát không có quyền điều khiển" : "Mở khoá điều khiển để thao tác";
+    const d = devs[selected], on = isOn(selected), flt = isFault(selected), isFloat = selected.startsWith("float");
+    const st = isFloat ? (on ? "TÁC ĐỘNG (Mức cao)" : "Không tác động") : (on ? "ĐANG CHẠY" : "DỪNG");
 
     if (rebuild || renderedId !== selected) {
       renderedId = selected;
-      const ctrlBlock = isFloat ? "" : d.ctrl
-        ? `<div class="row"><span>Lệnh Web (${d.ctrl})</span><b id="di-cmd">–</b></div>
-           <div class="btns">
-             <button class="btn tiny" id="di-btn-on" data-cmd="1">▶ Bật</button>
-             <button class="btn tiny" id="di-btn-jog" data-cmd="1" data-dur="10">⚡ 10s</button>
-             <button class="btn tiny" id="di-btn-off" data-cmd="0">■ Tắt</button>
-           </div>
-           <div class="muted small" id="di-lock"></div>`
-        : `<div class="muted small">Chưa gán bit điều khiển (V) – vào Cài đặt › Sơ đồ công nghệ.</div>`;
-      box.innerHTML = `<div class="ih"><b>${d.name}</b><button class="x" id="infoClose">✕</button></div>
-        <div class="row"><span>Địa chỉ PLC</span><b class="mono">${d.addr}${d.fault ? ` · Lỗi ${d.fault}` : ""}</b></div>
-        <div class="row"><span>Ngõ ra PLC</span><b id="di-st">–</b></div>
-        ${d.fault ? `<div class="row"><span>Tín hiệu sự cố (${d.fault})</span><b id="di-flt">–</b></div>` : ""}
-        <div class="row hidden" id="di-since-row"><span>Chạy phiên này</span><b id="di-since">–</b></div>
-        ${!isFloat ? `<div class="row"><span>Hôm nay / Tổng</span><b class="mono" id="di-rt">–</b></div>
-        <div class="row"><span>Số lần khởi động</span><b class="mono" id="di-starts">–</b></div>` : ""}
-        ${ctrlBlock}`;
+      box.innerHTML = `<div class="ih">
+          <div class="ih-brand">
+            <span class="acv-plaque xs"><img src="/static/acv-logo.png" alt="ACV" class="acv-logo" /></span>
+            <b>${esc(d.name)}</b>
+          </div>
+          <button type="button" class="x" id="infoClose" aria-label="Đóng thông tin thiết bị">
+            <svg class="ico-xs" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div class="row"><span>Địa chỉ kênh PLC</span><b class="mono">${esc(d.addr)}${d.fault ? ` · Lỗi ${esc(d.fault)}` : ""}</b></div>
+        <div class="row"><span>Trạng thái hiện tại</span><b id="di-st">–</b></div>
+        ${d.fault ? `<div class="row"><span>Rơ-le quá tải (${esc(d.fault)})</span><b id="di-flt">–</b></div>` : ""}
+        <div class="row hidden" id="di-since-row"><span>Thời gian phiên chạy</span><b class="mono" id="di-since">–</b></div>
+        ${!isFloat ? `
+          <div class="row"><span>Giờ chạy H.nay / Tổng</span><b class="mono" id="di-rt">–</b></div>
+          <div class="row"><span>Số lần khởi động</span><b class="mono" id="di-starts">–</b></div>
+          <div class="row"><span>Chu kỳ bảo trì</span><b class="mono" id="di-maint">–</b></div>
+        ` : ""}`;
       box.classList.remove("hidden");
       box.querySelector("#infoClose").onclick = () => select(null);
-      box.querySelectorAll("[data-cmd]").forEach((b) => (b.onclick = async () => {
-        const dur = b.dataset.dur ? +b.dataset.dur : null;
-        if (await plcWrite(d.ctrl, +b.dataset.cmd, null, dur)) {
-          toast(`${d.name}: ${dur ? `Chạy thử ${dur}s` : (+b.dataset.cmd ? "BẬT" : "TẮT")}`);
-        }
-      }));
     }
 
-    // In-place update (không xoá nút DOM khi đang click chuột)
     const stEl = box.querySelector("#di-st");
-    if (stEl) { stEl.textContent = st; stEl.className = on ? "st-on" : "st-off"; }
+    if (stEl) {
+      stEl.textContent = flt ? "SỰ CỐ QUÁ TẢI" : st;
+      stEl.className = flt ? "st-flt" : (on ? "st-on" : "st-off");
+    }
     if (d.fault) {
-      const fltOn = isFault(selected), fEl = box.querySelector("#di-flt");
+      const fEl = box.querySelector("#di-flt");
       if (fEl) {
-        fEl.textContent = fltOn ? "⚠ ĐANG BÁO SỰ CỐ (1)" : "✓ Bình thường (0)";
-        fEl.style.color = fltOn ? "var(--red)" : "var(--green)";
+        fEl.textContent = flt ? "ĐANG BÁO LỖI (1)" : "Bình thường (0)";
+        fEl.className = flt ? "st-flt mono" : "st-on mono";
       }
     }
     const sinceRow = box.querySelector("#di-since-row");
@@ -420,26 +471,24 @@
       if (onSince[selected]) {
         sinceRow.classList.remove("hidden");
         box.querySelector("#di-since").textContent = fmtDur(Date.now() - onSince[selected]);
-      } else sinceRow.classList.add("hidden");
+      } else {
+        sinceRow.classList.add("hidden");
+      }
     }
     const rt = lastRuntime?.[selected];
     if (!isFloat && rt) {
-      const rtEl = box.querySelector("#di-rt"), stCnt = box.querySelector("#di-starts");
+      const rtEl = box.querySelector("#di-rt");
+      const stCnt = box.querySelector("#di-starts");
+      const mtEl = box.querySelector("#di-maint");
       if (rtEl) rtEl.textContent = `${(rt.today_sec / 3600).toFixed(2)}h / ${(rt.total_sec / 3600).toFixed(2)}h`;
-      if (stCnt) stCnt.textContent = rt.starts;
-    }
-    if (!isFloat && d.ctrl) {
-      const cmdEl = box.querySelector("#di-cmd");
-      if (cmdEl) {
-        cmdEl.textContent = `${ctrlVal ? "BẬT (1)" : "TẮT (0)"}${tmrRem ? ` · còn ${tmrRem}s` : ""}`;
-        cmdEl.style.color = ctrlVal ? "var(--cyan)" : "var(--muted)";
+      if (stCnt) stCnt.textContent = `${rt.starts} lần`;
+      if (mtEl) {
+        const mHr = (rt.maint_sec || 0) / 3600;
+        const lim = rt.maint_limit_hr || 500;
+        mtEl.textContent = `${mHr.toFixed(1)} / ${lim}h (${Math.min(100, Math.round((mHr / lim) * 100))}%)`;
       }
-      box.querySelector("#di-btn-on")?.classList.toggle("on-active", !!ctrlVal);
-      box.querySelectorAll("[data-cmd]").forEach((b) => (b.disabled = !canCtl));
-      const lk = box.querySelector("#di-lock");
-      if (lk) { lk.textContent = lockMsg; lk.classList.toggle("hidden", canCtl); }
     }
   }
 
-  window.Scada = { build, update, refreshInfo: () => selected && renderInfo(false) };
+  window.Scada = { build, update };
 })();
