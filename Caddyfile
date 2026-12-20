@@ -1,6 +1,6 @@
-# Reverse proxy cố định tên miền cho Trạm XLNT T1 · LOGO! 8 SCADA
-# - Nếu SCADA_DOMAIN là tên miền thật (vd scada.congty.vn) có trỏ DNS về server: Caddy tự cấp SSL HTTPS miễn phí.
-# - Nếu SCADA_DOMAIN là tên miền nội bộ LAN (vd http://xlnt-t1.local hoặc :80): chạy thẳng cổng 80 không cần gõ :8000.
+# Reverse proxy cố định tên miền cho ACV · Trạm XLNT T1 · LOGO! 8 SCADA
+# - Tên miền LAN (xlntvdh.local): SCADA_CADDY_HOST=:80 -> vào thẳng http://xlntvdh.local (không cần gõ :18760)
+# - Tên miền công cộng có DNS trỏ về server: Caddy tự cấp chứng chỉ SSL HTTPS miễn phí.
 
 {$SCADA_CADDY_HOST::80} {
 	encode gzip

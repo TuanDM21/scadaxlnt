@@ -13,8 +13,10 @@ import csv
 import io
 import json
 import math
+import os
 import random
 import re
+import socket
 import threading
 import time
 from collections import deque
@@ -28,6 +30,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from mdns import start_background_mdns
 from security import (
     create_token_pair,
     decode_and_validate,
@@ -40,6 +43,24 @@ from storage import Storage, verify_password
 
 BASE = Path(__file__).parent
 CONFIG_PATH = BASE / "config.json"
+ENV_PATH = BASE / ".env"
+
+
+def _load_dotenv() -> None:
+    if not ENV_PATH.is_file():
+        return
+    for raw in ENV_PATH.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip().strip('"').strip("'")
+        if k and k not in os.environ:
+            os.environ[k] = v
+
+
+_load_dotenv()
 
 # Bản đồ vùng nhớ VM của LOGO! 8 (DB1)
 VM = {"I": 1024, "AI": 1032, "Q": 1064, "AQ": 1072, "M": 1104, "AM": 1118}
@@ -509,7 +530,12 @@ require_user, require_operator, require_admin = make_auth_dependencies(get_db)
 async def lifespan(_app: FastAPI):
     assert hub is not None
     hub.loop = asyncio.get_running_loop()
-    threading.Thread(target=hub.run, daemon=True).start()
+    if not getattr(hub, "_started", False):
+        hub._started = True
+        threading.Thread(target=hub.run, daemon=True).start()
+        if os.environ.get("IN_DOCKER") != "1":
+            plc_ip = hub.cfg.get("plc", {}).get("ip", "10.0.10.76")
+            hub._mdns = start_background_mdns(plc_ip=plc_ip)
     yield
 
 
@@ -954,12 +980,42 @@ def init_runtime(sim: bool = False):
     hub = Hub(PLCLink(sim=sim), db)
 
 
+def _can_bind_port(host: str, port: int) -> bool:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind((host, port))
+            return True
+    except OSError:
+        return False
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--sim", action="store_true", help="chạy giả lập, không cần PLC")
-    ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--port", type=int, default=int(os.environ.get("SCADA_PORT", "8000")))
     ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--no-port80", action="store_true", help="không tự động mở thêm cổng 80")
     a = ap.parse_args()
     init_runtime(sim=a.sim)
-    print(f"\n  LOGO! 8 SCADA Dashboard: http://localhost:{a.port}\n")
-    uvicorn.run(app, host=a.host, port=a.port, log_level="warning")
+
+    domain = os.environ.get("SCADA_DOMAIN", "xlntvdh.local").strip()
+    also_80 = bool(
+        not a.no_port80
+        and a.port != 80
+        and os.environ.get("IN_DOCKER") != "1"
+        and _can_bind_port(a.host, 80)
+    )
+
+    async def _serve_all():
+        servers = [uvicorn.Server(uvicorn.Config(app, host=a.host, port=a.port, log_level="warning"))]
+        if also_80:
+            servers.append(uvicorn.Server(uvicorn.Config(app, host=a.host, port=80, log_level="warning")))
+        await asyncio.gather(*(s.serve() for s in servers))
+
+    print(f"\n  LOGO! 8 SCADA Dashboard: http://localhost:{a.port}", flush=True)
+    if domain:
+        suffix = "" if (a.port == 80 or also_80) else f":{a.port}"
+        print(f"  Tên miền nội bộ LAN    : http://{domain}{suffix}", flush=True)
+    print("", flush=True)
+    asyncio.run(_serve_all())

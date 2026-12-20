@@ -10,18 +10,18 @@ Hệ thống SCADA nền web giám sát thời gian thực PLC Siemens LOGO! 8 (
 
 ## 1. Triển khai lên Server (`10.0.10.44`) chỉ với 1 lệnh
 
-### Trường hợp A: Dùng tên miền cố định nội bộ LAN (`http://scadaxlnt.local`)
+### Trường hợp A: Dùng tên miền cố định nội bộ LAN (`http://xlntvdh.local`)
 ```bash
 git clone https://github.com/TuanDM21/scadaxlnt.git && cd scadaxlnt && ./setup.sh
 ```
 - Script `setup.sh` tự động:
   1. Sinh khoá bảo mật `JWT_SECRET` 256-bit riêng cho server trong `.env`.
-  2. Nếu server có **Docker**: dựng cụm `Docker Compose` (`logo-scada` + `Caddy` cổng `80/443`, tự động khởi động lại khi mất điện).
-  3. Nếu server là **Ubuntu/Debian Linux không có Docker**: tự tạo `.venv`, cài thư viện, mở cổng `80` và đăng ký dịch vụ hệ thống `systemd` (`logo-scada.service`, chạy ngầm 24/7) + quảng bá tên miền mDNS `http://scadaxlnt.local`.
-- Mọi máy tính / điện thoại trong mạng LAN vào thẳng: **`http://scadaxlnt.local`** hoặc **`http://10.0.10.44`** (không cần gõ `:8000`).
+  2. Nếu server có **Docker**: dựng cụm `Docker Compose` (`logo-scada` + `Caddy` cổng `80`, tự động khởi động lại khi mất điện).
+  3. Nếu server là **Ubuntu/Debian Linux không có Docker**: tự tạo `.venv`, cài thư viện, mở cổng `80` và đăng ký dịch vụ hệ thống `systemd` (`logo-scada.service`, chạy ngầm 24/7) + quảng bá tên miền mDNS `http://xlntvdh.local`.
+- Mọi máy tính / điện thoại trong mạng LAN vào thẳng: **`http://xlntvdh.local`** hoặc **`http://10.0.10.44`** (không cần gõ `:18760`).
 
 ### Trường hợp B: Tên miền `HTTPS` cố định miễn phí trọn đời qua 4G / Internet (không cần mua domain, không mở port)
-Tự cài Tailscale, đặt tên máy cố định `scadaxlnt` và cấp chứng chỉ SSL `https://scadaxlnt.<tai-khoan>.ts.net`:
+Tự cài Tailscale, đặt tên máy cố định `xlntvdh` và cấp chứng chỉ SSL `https://xlntvdh.<tai-khoan>.ts.net`:
 ```bash
 git clone https://github.com/TuanDM21/scadaxlnt.git && cd scadaxlnt && ./setup.sh --tailscale
 ```
@@ -29,7 +29,7 @@ git clone https://github.com/TuanDM21/scadaxlnt.git && cd scadaxlnt && ./setup.s
 ### Trường hợp C: Dùng tên miền riêng của công ty (`.com` / `.vn`) qua Cloudflare Tunnel
 Không cần IP tĩnh, không cần mở port trên Router/Modem tại trạm:
 ```bash
-git clone https://github.com/TuanDM21/scadaxlnt.git && cd scadaxlnt && ./setup.sh --domain scadaxlnt.tenmien.com --tunnel <CLOUDFLARE_TUNNEL_TOKEN>
+git clone https://github.com/TuanDM21/scadaxlnt.git && cd scadaxlnt && ./setup.sh --domain xlntvdh.tenmien.com --tunnel <CLOUDFLARE_TUNNEL_TOKEN>
 ```
 *(Trong Cloudflare Zero Trust → Networks → Tunnels → Public Hostname: trỏ `scada.tenmien.com` về `http://scada:8000` nếu chạy Docker, hoặc `http://localhost:80` nếu chạy systemd).*
 

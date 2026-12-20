@@ -6,18 +6,36 @@ services:
     environment:
       - TZ=Asia/Ho_Chi_Minh
       - JWT_SECRET=${JWT_SECRET:-}
+      - SCADA_DOMAIN=${SCADA_DOMAIN:-xlntvdh.local}
     volumes:
       - ./data:/app/data
       - ./config.json:/app/config.json
     ports:
       - "${SCADA_PORT:-18760}:8000"
 
-  # Chỉ bật tự động khi cổng 80 & 443 trên server đang trống (tránh xung đột với Nginx/Apache có sẵn)
+  # Proxy HTTP cổng 80 cho mạng nội bộ LAN (http://xlntvdh.local) — không yêu cầu cổng 443 phải trống
   caddy:
     image: caddy:2-alpine
     container_name: logo-scada-proxy
     restart: unless-stopped
     profiles: ["proxy"]
+    depends_on:
+      - scada
+    environment:
+      - SCADA_CADDY_HOST=:80
+    ports:
+      - "80:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  # Proxy HTTP + HTTPS tự động cấp SSL cho tên miền Internet công cộng (cần cả cổng 80 & 443 trống)
+  caddy-tls:
+    image: caddy:2-alpine
+    container_name: logo-scada-proxy-tls
+    restart: unless-stopped
+    profiles: ["proxy-tls"]
     depends_on:
       - scada
     environment:
