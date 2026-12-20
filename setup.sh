@@ -131,29 +131,37 @@ PY
 LAN_IP="$(detect_lan_ip | tr -d '\r\n')"
 [[ -z "$LAN_IP" ]] && LAN_IP="10.0.10.44"
 
-# Kiểm tra cổng đang bận (hỗ trợ cả khi có hoặc không có Python trên host)
+# Kiểm tra cổng đang bận (xử lý chính xác quyền non-root EACCES trên Linux cho cổng < 1024 như cổng 80)
 port_in_use() {
   local p="$1"
+  if command -v ss >/dev/null 2>&1; then
+    ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "(:|\\.)${p}$" && return 0
+  fi
   if [[ -n "$PY_CMD" ]]; then
     "$PY_CMD" - "$p" <<'PY' 2>/dev/null
-import socket, sys
+import errno, os, socket, sys
 p = int(sys.argv[1])
-with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as c:
-    c.settimeout(0.2)
-    if c.connect_ex(("127.0.0.1", p)) == 0:
-        sys.exit(0)
+for fam, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+    try:
+        with socket.socket(fam, socket.SOCK_STREAM) as c:
+            c.settimeout(0.2)
+            if c.connect_ex((host, p)) == 0:
+                sys.exit(0)  # busy
+    except OSError:
+        pass
 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
     try:
         s.bind(("0.0.0.0", p))
-    except OSError:
-        sys.exit(0)
-sys.exit(1)
+    except OSError as e:
+        # Trên Linux/macOS khi chạy user thường, cổng < 1024 trả về EACCES (13) dù cổng đang TRỐNG
+        if os.name != "nt" and e.errno == errno.EACCES:
+            sys.exit(1)
+        sys.exit(0)  # busy
+sys.exit(1)  # free
 PY
     return $?
   fi
-  if command -v ss >/dev/null 2>&1; then
-    ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "(:|\\.)${p}$" && return 0
-  elif command -v netstat >/dev/null 2>&1; then
+  if command -v netstat >/dev/null 2>&1; then
     netstat -an 2>/dev/null | grep -E "LISTEN|LISTENING" | grep -Eq "[:.]${p}[[:space:]]" && return 0
   fi
   return 1
@@ -197,12 +205,14 @@ export SCADA_CADDY_HOST="$CADDY_HOST"
 # ==============================================================================
 ensure_etc_hosts_unix() {
   local dom="$1"
+  local short="${dom%.local}"
+  local line="127.0.0.1 ${dom} ${short}"
   if [[ -w /etc/hosts ]]; then
-    grep -qE "[[:space:]]${dom}([[:space:]]|$)" /etc/hosts 2>/dev/null || echo "127.0.0.1 ${dom}" >> /etc/hosts
+    sed -i.bak "/[[:space:]]${dom}/d" /etc/hosts 2>/dev/null && rm -f /etc/hosts.bak || true
+    echo "$line" >> /etc/hosts
   elif command -v sudo >/dev/null 2>&1; then
-    if ! grep -qE "[[:space:]]${dom}([[:space:]]|$)" /etc/hosts 2>/dev/null; then
-      echo "127.0.0.1 ${dom}" | sudo tee -a /etc/hosts >/dev/null 2>&1 || true
-    fi
+    sudo sed -i "/[[:space:]]${dom}/d" /etc/hosts 2>/dev/null || true
+    echo "$line" | sudo tee -a /etc/hosts >/dev/null 2>&1 || true
   fi
 }
 
@@ -233,11 +243,13 @@ setup_local_domain() {
         sudo systemctl enable --now avahi-daemon 2>/dev/null || true
         sudo systemctl restart avahi-daemon 2>/dev/null || true
       fi
-      # Nếu tường lửa UFW đang bật, mở cổng mDNS 5353/udp và HTTP
+      # Nếu tường lửa UFW đang bật, mở cổng HTTP 80 và mDNS/LLMNR/NetBIOS (5353, 5355, 137)
       if command -v ufw >/dev/null 2>&1 && sudo ufw status 2>/dev/null | grep -q "Status: active"; then
-        sudo ufw allow 5353/udp >/dev/null 2>&1 || true
         sudo ufw allow 80/tcp >/dev/null 2>&1 || true
         sudo ufw allow "${SCADA_PORT}/tcp" >/dev/null 2>&1 || true
+        sudo ufw allow 5353/udp >/dev/null 2>&1 || true
+        sudo ufw allow 5355/udp >/dev/null 2>&1 || true
+        sudo ufw allow 137/udp >/dev/null 2>&1 || true
       fi
     fi
 
@@ -263,7 +275,7 @@ ipconfig /flushdns | Out-Null
 netsh advfirewall firewall delete rule name="LOGO-SCADA-HTTP" | Out-Null
 netsh advfirewall firewall add rule name="LOGO-SCADA-HTTP" dir=in action=allow protocol=TCP localport=80,${SCADA_PORT} | Out-Null
 netsh advfirewall firewall delete rule name="LOGO-SCADA-mDNS" | Out-Null
-netsh advfirewall firewall add rule name="LOGO-SCADA-mDNS" dir=in action=allow protocol=UDP localport=5353,5355 | Out-Null
+netsh advfirewall firewall add rule name="LOGO-SCADA-mDNS" dir=in action=allow protocol=UDP localport=137,5353,5355 | Out-Null
 if ('${win_py}' -ne '' -and (Test-Path '${win_dir}\mdns.py')) {
   \$tr = '"' + '${win_py}' + '" "' + '${win_dir}\mdns.py' + '" --domain ${SCADA_DOMAIN} --ip ${LAN_IP}'
   schtasks /Create /F /TN "LogoScadaMDNS" /SC ONSTART /RU SYSTEM /TR \$tr | Out-Null
@@ -295,13 +307,10 @@ PS1
   fi
 }
 
-# Chạy nền mDNS responder trên Host khi dùng Docker (vì container bridge trên Windows/macOS không phát multicast ra card mạng LAN vật lý)
+# Chạy nền mDNS + LLMNR + NetBIOS responder trên Host khi dùng Docker
+# (Avahi chỉ phát .local còn mdns.py phát cả tên ngắn không dấu chấm 'xlntvdh' qua LLMNR 5355 & NetBIOS 137)
 start_host_mdns_daemon() {
   [[ "$SCADA_DOMAIN" != *.local || -z "$PY_CMD" ]] && return 0
-  # Trên Linux đã có avahi-daemon đang active thì không cần thêm tiến trình phụ
-  if [[ "$OS_KIND" == "linux" ]] && command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet avahi-daemon 2>/dev/null; then
-    return 0
-  fi
 
   local pidfile="$PROJECT_DIR/data/mdns.pid"
   if [[ -f "$pidfile" ]]; then
@@ -384,6 +393,39 @@ EOF
   fi
 }
 
+# Tự động gắn VirtualHost vào Apache2 trên Linux nếu cổng 80 đang do Apache nắm giữ
+try_configure_host_apache() {
+  [[ "$OS_KIND" != "linux" ]] && return 1
+  command -v sudo >/dev/null 2>&1 || return 1
+  command -v apache2ctl >/dev/null 2>&1 || return 1
+  systemctl is-active --quiet apache2 2>/dev/null || return 1
+  [[ -d /etc/apache2/sites-available ]] || return 1
+
+  echo "→ Phát hiện Apache2 đang chạy trên cổng 80: tự động cấu hình VirtualHost cho ${SCADA_DOMAIN%.local} & ${SCADA_DOMAIN}..."
+  sudo a2enmod proxy proxy_http proxy_wstunnel rewrite >/dev/null 2>&1 || true
+  sudo tee /etc/apache2/sites-available/logo-scada.conf >/dev/null <<EOF
+<VirtualHost *:80>
+    ServerName ${SCADA_DOMAIN%.local}
+    ServerAlias ${SCADA_DOMAIN}
+    ProxyPreserveHost On
+    RewriteEngine On
+    RewriteCond %{HTTP:Upgrade} =websocket [NC]
+    RewriteRule /(.*) ws://127.0.0.1:${SCADA_PORT}/\$1 [P,L]
+    ProxyPass / http://127.0.0.1:${SCADA_PORT}/
+    ProxyPassReverse / http://127.0.0.1:${SCADA_PORT}/
+</VirtualHost>
+EOF
+  sudo a2ensite logo-scada.conf >/dev/null 2>&1 || true
+  if sudo apache2ctl configtest >/dev/null 2>&1; then
+    sudo systemctl reload apache2
+    return 0
+  else
+    sudo a2dissite logo-scada.conf >/dev/null 2>&1 || true
+    sudo rm -f /etc/apache2/sites-available/logo-scada.conf
+    return 1
+  fi
+}
+
 setup_local_domain
 
 # ==============================================================================
@@ -404,12 +446,12 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 &
       CHECK_PORT="80"
     fi
   else
-    # Chế độ HTTP LAN (xlntvdh.local): chỉ cần cổng 80 trống là chạy thẳng http://xlntvdh.local không cần port!
+    # Chế độ HTTP LAN (xlntvdh / xlntvdh.local): chỉ cần cổng 80 trống là chạy thẳng http://xlntvdh không cần port!
     if ! port_in_use 80; then
-      echo "→ Cổng 80 đang trống: bật Caddy Reverse Proxy để vào thẳng http://${SCADA_DOMAIN}..."
+      echo "→ Cổng 80 đang trống: bật Caddy Reverse Proxy để vào thẳng http://${SCADA_DOMAIN%.local}..."
       PROFILES+=(--profile proxy)
       CHECK_PORT="80"
-    elif try_configure_host_nginx; then
+    elif try_configure_host_nginx || try_configure_host_apache; then
       CHECK_PORT="80"
     else
       echo "→ Cổng 80 trên server đang dùng cho ứng dụng khác: chạy trên cổng ${SCADA_PORT}"
@@ -431,8 +473,13 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 &
 
   start_host_mdns_daemon
 
-elif [[ "$OS_KIND" == "linux" ]]; then
+  elif [[ "$OS_KIND" == "linux" ]]; then
   DEPLOY_MODE="systemd"
+  # Nếu trước đó từng bật container Docker chiếm cổng 80, dọn sạch để systemd nắm cổng 80
+  if command -v docker >/dev/null 2>&1; then
+    docker rm -f logo-scada logo-scada-proxy logo-scada-proxy-tls 2>/dev/null || true
+  fi
+  sudo systemctl stop logo-scada 2>/dev/null || true
   echo "→ Cài đặt môi trường Python (.venv) và dịch vụ systemd chạy ngầm 24/7..."
   if ! python3 -m venv --help >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
     sudo apt-get update -qq && sudo apt-get install -y -qq python3-venv python3-pip
@@ -474,7 +521,7 @@ EOF
 
   if [[ "$PORT80_FREE" -eq 1 ]]; then
     CHECK_PORT="80"
-  elif try_configure_host_nginx; then
+  elif try_configure_host_nginx || try_configure_host_apache; then
     CHECK_PORT="80"
   else
     CHECK_PORT="$SCADA_PORT"
@@ -500,18 +547,34 @@ else
   [[ -f ".venv/Scripts/python.exe" ]] && VENV_PY=".venv/Scripts/python.exe"
   "$VENV_PY" -m pip install -q -r requirements.txt
 
+  # Dừng tiến trình app.py cũ trước khi khởi động lại để nhận code mới và mở cổng 80
+  SCADA_PIDFILE="$PROJECT_DIR/data/scada.pid"
+  if [[ -f "$SCADA_PIDFILE" ]]; then
+    OLD_SPID="$(cat "$SCADA_PIDFILE" 2>/dev/null || true)"
+    [[ -n "$OLD_SPID" ]] && kill "$OLD_SPID" 2>/dev/null || true
+    rm -f "$SCADA_PIDFILE"
+  fi
+  if [[ "$OS_KIND" == "windows" ]]; then
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "
+      Get-CimInstance Win32_Process -Filter \"Name LIKE 'python%'\" -ErrorAction SilentlyContinue |
+        Where-Object { \$_.CommandLine -match 'app\.py' } |
+        ForEach-Object { Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }
+    " 2>/dev/null || true
+  else
+    pkill -f "python.*app\\.py" 2>/dev/null || true
+  fi
+  sleep 0.5
+
   PORT80_WAS_FREE=0
   ! port_in_use 80 && PORT80_WAS_FREE=1
 
-  if ! curl -fsS "http://127.0.0.1:${SCADA_PORT}/api/health" >/dev/null 2>&1; then
-    if [[ "$OS_KIND" == "windows" ]]; then
-      powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "
-        \$py = if (Test-Path '.venv\Scripts\pythonw.exe') { '.venv\Scripts\pythonw.exe' } else { '.venv\Scripts\python.exe' }
-        Start-Process -FilePath \$py -ArgumentList 'app.py','--host','0.0.0.0','--port','${SCADA_PORT}' -WindowStyle Hidden
-      " 2>/dev/null || nohup "$VENV_PY" app.py --host 0.0.0.0 --port "$SCADA_PORT" > data/scada.log 2>&1 &
-    else
-      nohup "$VENV_PY" app.py --host 0.0.0.0 --port "$SCADA_PORT" > data/scada.log 2>&1 &
-    fi
+  if [[ "$OS_KIND" == "windows" ]]; then
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "
+      \$py = if (Test-Path '.venv\Scripts\pythonw.exe') { '.venv\Scripts\pythonw.exe' } else { '.venv\Scripts\python.exe' }
+      Start-Process -FilePath \$py -ArgumentList 'app.py','--host','0.0.0.0','--port','${SCADA_PORT}','--pidfile','data/scada.pid' -WindowStyle Hidden
+    " 2>/dev/null || nohup "$VENV_PY" app.py --host 0.0.0.0 --port "$SCADA_PORT" --pidfile "$SCADA_PIDFILE" > data/scada.log 2>&1 &
+  else
+    nohup "$VENV_PY" app.py --host 0.0.0.0 --port "$SCADA_PORT" --pidfile "$SCADA_PIDFILE" > data/scada.log 2>&1 &
   fi
 
   sleep 1
@@ -554,13 +617,15 @@ if [[ "$USE_TAILSCALE" -eq 1 ]]; then
   [[ -n "$TS_DNS" ]] && TS_URL="https://${TS_DNS}"
 fi
 
+SHORT_HOST="${SCADA_DOMAIN%.local}"
 echo ""
 echo "✅ CÀI ĐẶT HOÀN TẤT (Hệ điều hành: ${OS_KIND} · Chế độ: ${DEPLOY_MODE})"
 echo "------------------------------------------------------------"
-echo "  • Tên miền LAN cố định   : ${ACCESS_SCHEME}://${SCADA_DOMAIN}${PORT_SUFFIX}"
-echo "  • Truy cập theo IP LAN   : http://${LAN_IP}:${SCADA_PORT}"
+echo "  • Truy cập ngắn gọn LAN  : ${ACCESS_SCHEME}://${SHORT_HOST}${PORT_SUFFIX}   (gõ '${SHORT_HOST}/' trên trình duyệt)"
+echo "  • Tên miền mDNS (Đ.thoại): ${ACCESS_SCHEME}://${SCADA_DOMAIN}${PORT_SUFFIX}"
+echo "  • Truy cập theo IP LAN   : http://${LAN_IP}${PORT_SUFFIX}"
 if [[ -n "$PORT_SUFFIX" ]]; then
-  echo "    (Lưu ý: Cổng 80 trên máy chủ đang bận bởi ứng dụng khác nên cần kèm ${PORT_SUFFIX})"
+  echo "    (Lưu ý: Cổng 80 trên máy chủ đang bị dịch vụ khác chiếm nên cần kèm ${PORT_SUFFIX})"
 fi
 if [[ -n "$TS_URL" ]]; then
   echo "  • Tên miền HTTPS cố định : ${TS_URL} (Tailscale 4G/Internet - không cần gõ port)"

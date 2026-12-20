@@ -19,7 +19,9 @@ import time
 MDNS_ADDR = "224.0.0.251"
 MDNS_PORT = 5353
 LLMNR_ADDR = "224.0.0.252"
+LLMNR_ADDR6 = "ff02::1:3"
 LLMNR_PORT = 5355
+NBNS_PORT = 137
 
 
 def detect_lan_ips(preferred_peer: str = "10.0.10.76") -> list[str]:
@@ -142,6 +144,33 @@ def build_llmnr_response(qname_raw: str, qtype: int, qclass: int, ip: str, txid:
     return hdr + question
 
 
+def decode_netbios_name(buf: bytes, offset: int = 12) -> tuple[str, int, int]:
+    """Giải mã tên NetBIOS First-Level Encoding (32 bytes -> 15 ký tự + 1 byte hậu tố)."""
+    if offset + 34 > len(buf) or buf[offset] != 32:
+        return "", -1, len(buf)
+    raw32 = buf[offset + 1:offset + 33]
+    decoded = bytearray()
+    for i in range(0, 32, 2):
+        c1, c2 = raw32[i], raw32[i + 1]
+        if not (0x41 <= c1 <= 0x50 and 0x41 <= c2 <= 0x50):
+            return "", -1, len(buf)
+        decoded.append(((c1 - 0x41) << 4) | (c2 - 0x41))
+    suffix = decoded[15]
+    name = decoded[:15].decode("ascii", errors="ignore").rstrip(" ").lower()
+    end = offset + 33
+    while end < len(buf) and buf[end] != 0:
+        end += 1
+    return name, suffix, end + 1
+
+
+def build_nbns_response(raw_qname_wire: bytes, ip: str, txid: int) -> bytes:
+    """Gói phản hồi NetBIOS Name Query (RFC 1002 §4.2.13) cho phép gõ thẳng http://xlntvdh trên Windows."""
+    hdr = struct.pack(">HHHHHH", txid, 0x8500, 0, 1, 0, 0)
+    rdata = struct.pack(">H", 0x0000) + socket.inet_aton(ip)
+    rr = raw_qname_wire + struct.pack(">HHIH", 0x0020, 0x0001, 300, len(rdata)) + rdata
+    return hdr + rr
+
+
 class LocalDomainResponder:
     """Phản hồi đồng thời mDNS (.local trên cổng 5353) và LLMNR (tên ngắn trên cổng 5355)."""
 
@@ -256,7 +285,7 @@ class LocalDomainResponder:
                 cls_base = qclass & 0x7FFF
                 if cls_base not in (1, 255):
                     continue
-                if qname == self.domain:
+                if qname in (self.domain, self.short_name):
                     if qtype in (1, 255):
                         want_a = True
                     elif qtype == 28:
@@ -325,6 +354,106 @@ class LocalDomainResponder:
         except OSError:
             pass
 
+    def _serve_llmnr_ipv6(self):
+        """Phản hồi LLMNR trên IPv6 (ff02::1:3:5355) để Windows 10/11 nhận ngay bản ghi IPv4 A không bị trễ."""
+        try:
+            sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if hasattr(socket, "SO_REUSEPORT"):
+                try:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+                except OSError:
+                    pass
+            sock.bind(("::", LLMNR_PORT))
+            mreq6 = socket.inet_pton(socket.AF_INET6, LLMNR_ADDR6) + struct.pack("@I", 0)
+            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_JOIN_GROUP, mreq6)
+            sock.settimeout(2.0)
+        except OSError:
+            return
+
+        while not self.stop_event.is_set():
+            try:
+                data, addr = sock.recvfrom(4096)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+
+            if len(data) < 12:
+                continue
+            txid, flags, qdcount, _, _, _ = struct.unpack(">HHHHHH", data[:12])
+            if flags & 0x8000 or qdcount != 1:
+                continue
+
+            qname, off = decode_dns_name(data, 12)
+            if off + 4 > len(data):
+                continue
+            qtype, qclass = struct.unpack(">HH", data[off:off + 4])
+            if (qclass & 0x7FFF) not in (1, 255):
+                continue
+
+            if qname in (self.short_name, self.domain):
+                resp = build_llmnr_response(
+                    qname, qtype, qclass, self.primary_ip(), txid, answer_a=(qtype in (1, 255))
+                )
+                try:
+                    sock.sendto(resp, addr)
+                except OSError:
+                    pass
+
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+    def _serve_nbns(self):
+        """Phản hồi NetBIOS Name Service (UDP 137) cho tên ngắn không dấu chấm (vd: http://xlntvdh)."""
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sock.bind(("", NBNS_PORT))
+            sock.settimeout(2.0)
+        except OSError:
+            # Cổng 137 cần quyền root/CAP_NET_BIND_SERVICE trên Linux hoặc đã do Windows NetBT quản lý
+            return
+
+        while not self.stop_event.is_set():
+            try:
+                data, addr = sock.recvfrom(4096)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+
+            if len(data) < 50:
+                continue
+            txid, flags, qdcount, _, _, _ = struct.unpack(">HHHHHH", data[:12])
+            # Chỉ xử lý gói truy vấn chuẩn (QR == 0, OPCODE == 0)
+            if (flags & 0xF800) != 0 or qdcount != 1:
+                continue
+
+            nb_name, suffix, off = decode_netbios_name(data, 12)
+            if not nb_name or off + 4 > len(data):
+                continue
+            qtype, qclass = struct.unpack(">HH", data[off:off + 4])
+            if qtype != 0x0020 or qclass != 0x0001:
+                continue
+            # 0x00 = Workstation Service, 0x20 = File/Server Service (trình duyệt Windows hỏi 0x00)
+            if nb_name == self.short_name and suffix in (0x00, 0x20):
+                reply_ip = self._pick_ip_for_peer(addr[0])
+                raw_qname = data[12:off]
+                resp = build_nbns_response(raw_qname, reply_ip, txid)
+                try:
+                    sock.sendto(resp, addr)
+                except OSError:
+                    pass
+
+        try:
+            sock.close()
+        except OSError:
+            pass
+
     def _pick_ip_for_peer(self, peer_ip: str) -> str:
         ips = self.current_ips()
         peer_prefix = ".".join(peer_ip.split(".")[:3]) + "."
@@ -349,7 +478,12 @@ class LocalDomainResponder:
             except OSError:
                 self._dnssd_proc = None
 
-        for target, name in ((self._serve_mdns, "scada-mdns"), (self._serve_llmnr, "scada-llmnr")):
+        for target, name in (
+            (self._serve_mdns, "scada-mdns"),
+            (self._serve_llmnr, "scada-llmnr4"),
+            (self._serve_llmnr_ipv6, "scada-llmnr6"),
+            (self._serve_nbns, "scada-nbns"),
+        ):
             t = threading.Thread(target=target, name=name, daemon=True)
             t.start()
             self._threads.append(t)

@@ -996,10 +996,17 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=int(os.environ.get("SCADA_PORT", "8000")))
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--no-port80", action="store_true", help="không tự động mở thêm cổng 80")
+    ap.add_argument("--pidfile", default="", help="ghi PID ra file để setup.sh quản lý khởi động lại")
     a = ap.parse_args()
+    if a.pidfile:
+        try:
+            Path(a.pidfile).write_text(str(os.getpid()), encoding="utf-8")
+        except OSError:
+            pass
     init_runtime(sim=a.sim)
 
     domain = os.environ.get("SCADA_DOMAIN", "xlntvdh.local").strip()
+    short_dom = domain[:-6] if domain.endswith(".local") else domain
     also_80 = bool(
         not a.no_port80
         and a.port != 80
@@ -1016,6 +1023,6 @@ if __name__ == "__main__":
     print(f"\n  LOGO! 8 SCADA Dashboard: http://localhost:{a.port}", flush=True)
     if domain:
         suffix = "" if (a.port == 80 or also_80) else f":{a.port}"
-        print(f"  Tên miền nội bộ LAN    : http://{domain}{suffix}", flush=True)
+        print(f"  Truy cập nhanh LAN     : http://{short_dom}{suffix}  hoặc  http://{domain}{suffix}", flush=True)
     print("", flush=True)
     asyncio.run(_serve_all())

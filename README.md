@@ -10,15 +10,15 @@ Hệ thống SCADA nền web giám sát thời gian thực PLC Siemens LOGO! 8 (
 
 ## 1. Triển khai lên Server (`10.0.10.44`) chỉ với 1 lệnh
 
-### Trường hợp A: Dùng tên miền cố định nội bộ LAN (`http://xlntvdh.local`)
+### Trường hợp A: Dùng tên ngắn cố định nội bộ LAN (`http://xlntvdh` — không cần port)
 ```bash
 git clone https://github.com/TuanDM21/scadaxlnt.git && cd scadaxlnt && ./setup.sh
 ```
 - Script `setup.sh` tự động:
   1. Sinh khoá bảo mật `JWT_SECRET` 256-bit riêng cho server trong `.env`.
-  2. Nếu server có **Docker**: dựng cụm `Docker Compose` (`logo-scada` + `Caddy` cổng `80`, tự động khởi động lại khi mất điện).
-  3. Nếu server là **Ubuntu/Debian Linux không có Docker**: tự tạo `.venv`, cài thư viện, mở cổng `80` và đăng ký dịch vụ hệ thống `systemd` (`logo-scada.service`, chạy ngầm 24/7) + quảng bá tên miền mDNS `http://xlntvdh.local`.
-- Mọi máy tính / điện thoại trong mạng LAN vào thẳng: **`http://xlntvdh.local`** hoặc **`http://10.0.10.44`** (không cần gõ `:18760`).
+  2. Mở trực tiếp **cổng `80`** (qua Caddy Reverse Proxy nếu chạy Docker, qua `CAP_NET_BIND_SERVICE` nếu chạy `systemd`, hoặc tự gắn VirtualHost nếu server đang chạy sẵn Nginx/Apache).
+  3. Quảng bá đồng thời tên ngắn **`xlntvdh`** (qua NetBIOS `137/udp` + LLMNR `5355/udp`) và **`xlntvdh.local`** (qua mDNS `5353/udp`).
+- Trên máy tính Windows/Linux trong mạng LAN gõ thẳng: **`xlntvdh/`** (hoặc **`http://xlntvdh`**), trên điện thoại iPhone/Android/Mac vào **`http://xlntvdh.local`** — hoàn toàn không cần gõ `:18760`.
 
 ### Trường hợp B: Tên miền `HTTPS` cố định miễn phí trọn đời qua 4G / Internet (không cần mua domain, không mở port)
 Tự cài Tailscale, đặt tên máy cố định `xlntvdh` và cấp chứng chỉ SSL `https://xlntvdh.<tai-khoan>.ts.net`:
