@@ -71,6 +71,9 @@
     { "id": "flt_q11", "title": "Sự cố Bơm bùn (I11)",         "expr": "I11 == 1", "delay_sec": 1, "severity": "critical", "target": "pump_bun", "enabled": true },
     { "id": "flt_q12", "title": "Sự cố Bơm định lượng (I12)",  "expr": "I12 == 1", "delay_sec": 1, "severity": "critical", "target": "pump_dl",  "enabled": true },
     { "id": "blowers_off",  "title": "Cả 2 Máy thổi khí đều dừng", "expr": "Q1 == 0 and Q2 == 0", "delay_sec": 60, "severity": "critical", "target": "blower1", "enabled": true },
+    { "id": "hg_low_pump_running", "title": "Bơm hố gom chạy khi phao báo mức thấp (I13=0)", "expr": "I13 == 0 and (Q5 == 1 or Q6 == 1)", "delay_sec": 30, "severity": "warning", "target": "float_hg", "enabled": true },
+    { "id": "dh_low_pump_running", "title": "Bơm điều hòa chạy khi phao báo mức thấp (I14=0)", "expr": "I14 == 0 and Q7 == 1", "delay_sec": 30, "severity": "warning", "target": "float_dh", "enabled": true },
+    { "id": "hk_low_pump_running", "title": "Bơm hiếu khí chạy khi phao báo mức thấp (I15=0)", "expr": "I15 == 0 and Q8 == 1", "delay_sec": 30, "severity": "warning", "target": "float_hk", "enabled": true },
     { "id": "mbr_high",     "title": "Bể MBR báo mức nước cao (I17)", "expr": "I17 == 1", "delay_sec": 10, "severity": "warning", "target": "float_mbr_h", "enabled": true },
     { "id": "mbr_dry_pump", "title": "Bơm hút màng chạy khi phao màng mức thấp (I16=0)", "expr": "I16 == 0 and (Q3 == 1 or Q9 == 1)", "delay_sec": 30, "severity": "warning", "target": "float_mbr_l", "enabled": true }
   ],

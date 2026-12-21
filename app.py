@@ -272,6 +272,7 @@ class Hub:
 
         # Alarm engine state
         self.cond_since: dict[str, float] = {}
+        self.float_samples: dict[str, tuple[str, int, deque[float]]] = {}
         self.active_alarms: dict[str, dict] = self.db.open_or_get_active_alarms()
         self.last_env: dict[str, int | float] = {}
 
@@ -341,6 +342,47 @@ class Hub:
             }
         return out
 
+    def _eval_float_chatter(self, env: dict[str, int | float], now: float) -> dict[str, str]:
+        max_changes = 5
+        window_sec = 60
+        targets = {}
+        samples = {}
+        for device_id, device in self.cfg.get("process", {}).get("devices", {}).items():
+            if not device_id.startswith("float_"):
+                continue
+            addr = device.get("addr", "").strip().upper()
+            value = env.get(addr)
+            if value not in (0, 1):
+                continue
+
+            previous = self.float_samples.get(device_id)
+            if previous is None or previous[0] != addr:
+                changes = deque(maxlen=max_changes + 1)
+            else:
+                _, last_value, changes = previous
+                if value != last_value:
+                    changes.append(now)
+            while changes and changes[0] <= now - window_sec:
+                changes.popleft()
+            samples[device_id] = (addr, int(value), changes)
+
+            rule_id = f"float_chatter:{device_id}"
+            targets[rule_id] = device_id
+            title = f"{device.get('name') or device_id} ({addr}) đổi trạng thái liên tục"
+            if len(changes) > max_changes and rule_id not in self.active_alarms:
+                self.active_alarms[rule_id] = self.db.trigger_alarm(
+                    rule_id, title, "warning",
+                    f"Đổi trạng thái quá {max_changes} lần trong {window_sec} giây",
+                )
+                self.log("alm", f"CẢNH BÁO [WARNING]: {title}", rule_id)
+            elif len(changes) <= max_changes and rule_id in self.active_alarms:
+                self.db.clear_alarm(rule_id)
+                del self.active_alarms[rule_id]
+                self.log("sys", f"Hết cảnh báo: {title}", rule_id)
+
+        self.float_samples = samples
+        return targets
+
     def _eval_alarms(self, connected: bool, env: dict[str, int | float], now: float):
         # 1. PLC Offline built-in alarm
         off_id = "plc_offline"
@@ -361,6 +403,7 @@ class Hub:
                 self.log("sys", "Đã khôi phục kết nối PLC", off_id)
 
         if not connected:
+            self.float_samples.clear()
             return
 
         # 2. User-configured alarm rules
@@ -399,6 +442,9 @@ class Hub:
 
         # Attach target metadata from rules onto active alarms
         target_map = {r.get("id"): r.get("target", "") for r in self.cfg.get("alarm_rules", [])}
+        float_targets = self._eval_float_chatter(env, time.monotonic())
+        target_map.update(float_targets)
+        seen_ids.update(float_targets)
         for rid in list(self.active_alarms.keys()):
             if rid not in seen_ids:
                 self.db.clear_alarm(rid)
