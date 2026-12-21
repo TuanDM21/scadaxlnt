@@ -99,6 +99,11 @@
           <span>Giám sát I/O</span>
         </button>
 
+        <button class="tab" data-view="viewPlcConnections" data-title="Kết nối PLC" data-sub="Phiên TCP tới PLC được thiết bị mạng ghi nhận">
+          <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="5" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/></svg>
+          <span>Kết nối PLC</span>
+        </button>
+
         <button class="tab" data-view="viewAlarms" data-title="Trung tâm Cảnh báo" data-sub="Theo dõi sự cố quá tải I1–I12, mực nước bất thường và lịch sử xác nhận">
           <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
           <span>Cảnh báo</span>
@@ -334,6 +339,23 @@
       </main>
 
       <!-- ==================== VIEW 3: CẢNH BÁO ==================== -->
+      <main id="viewPlcConnections" class="view-container bento-grid hidden">
+        <section class="card span-12">
+          <div class="card-head">
+            <div>
+              <h2 id="plcConnectionEndpoint">Phiên TCP</h2>
+              <p class="sub-desc" id="plcConnectionStatus" role="status">Đang tải dữ liệu</p>
+            </div>
+          </div>
+          <div class="table-wrap hidden" id="plcConnectionTable">
+            <table>
+              <thead><tr><th>IP nguồn</th><th>Cổng nguồn</th><th>Trạng thái TCP</th></tr></thead>
+              <tbody id="plcConnectionRows"></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+
       <main id="viewAlarms" class="view-container bento-grid hidden">
         <div class="span-12 alarm-kpis">
           <div class="mini-kpi">
@@ -693,6 +715,6 @@
 
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
   <script src="/static/scada.js?v=20261217c"></script>
-  <script src="/static/app.js?v=20261217c"></script>
+  <script src="/static/app.js?v=20261221a"></script>
 </body>
 </html>

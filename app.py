@@ -11,6 +11,7 @@ import ast
 import asyncio
 import csv
 import io
+import ipaddress
 import json
 import math
 import os
@@ -764,6 +765,46 @@ async def put_config(cfg: dict, request: Request, user: dict = Depends(require_a
 @app.get("/api/state")
 async def get_state(_user: dict = Depends(require_user)):
     return hub.payload_dict()
+
+
+@app.get("/api/plc/connections")
+def get_plc_connections(_user: dict = Depends(require_user)):
+    plc_ip = hub.cfg["plc"]["ip"]
+    snapshot = BASE / "data" / "plc-conntrack.txt"
+    result = {"plc_ip": plc_ip, "port": 102, "status": "unavailable", "updated_at": None, "connections": []}
+    connections = {}
+    try:
+        with snapshot.open(encoding="utf-8") as stream:
+            updated_at = os.fstat(stream.fileno()).st_mtime
+            result["updated_at"] = updated_at
+            if time.time() - updated_at > 30:
+                result["status"] = "stale"
+                return result
+            for line in stream:
+                match = re.search(
+                    r"\btcp\s+6\s+\d+\s+([A-Z_]+)\s+src=(\S+)\s+dst=(\S+)\s+sport=(\d+)\s+dport=(\d+)",
+                    line,
+                )
+                if not match:
+                    if line.strip():
+                        return result
+                    continue
+                state, source, destination, source_port, destination_port = match.groups()
+                if destination != plc_ip or destination_port != "102":
+                    continue
+                try:
+                    address = str(ipaddress.ip_address(source))
+                    port = int(source_port)
+                except ValueError:
+                    return result
+                if not 0 < port < 65536:
+                    return result
+                connections[address, port] = {"source_ip": address, "source_port": port, "state": state}
+    except (OSError, UnicodeError):
+        return result
+    result["status"] = "ready"
+    result["connections"] = [connections[key] for key in sorted(connections)]
+    return result
 
 
 # --------------------------------------------------------------------------- Alarms, Runtime, Historian, Notes

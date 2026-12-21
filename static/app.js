@@ -656,11 +656,12 @@ function switchTab(viewId) {
     $("#viewSubtitle").textContent = activeBtn.dataset.sub || "";
   }
 
-  ["viewScada", "viewIO", "viewAlarms", "viewReports", "viewAdmin"].forEach((v) =>
+  ["viewScada", "viewIO", "viewPlcConnections", "viewAlarms", "viewReports", "viewAdmin"].forEach((v) =>
     $("#" + v).classList.toggle("hidden", v !== viewId)
   );
 
   if (viewId === "viewIO") drawTrend();
+  if (viewId === "viewPlcConnections") loadPlcConnections();
   if (viewId === "viewAlarms") loadAlarmsTable();
   if (viewId === "viewReports") {
     renderRuntimeTable();
@@ -675,6 +676,42 @@ function switchTab(viewId) {
 }
 $$(".tab").forEach((t) => (t.onclick = () => switchTab(t.dataset.view)));
 $("#asJumpBtn").onclick = () => switchTab("viewAlarms");
+
+let loadingPlcConnections = false;
+async function loadPlcConnections() {
+  if (loadingPlcConnections) return;
+  loadingPlcConnections = true;
+  const status = $("#plcConnectionStatus");
+  const table = $("#plcConnectionTable");
+  try {
+    const response = await apiFetch("/api/plc/connections", { cache: "no-store" });
+    if (!response.ok) throw new Error("Không đọc được dữ liệu phiên TCP");
+    const data = await response.json();
+    $("#plcConnectionEndpoint").textContent = `PLC ${data.plc_ip} · TCP ${data.port}`;
+    table.classList.toggle("hidden", data.connections.length === 0);
+    $("#plcConnectionRows").innerHTML = data.connections.map((row) =>
+      `<tr><td class="mono">${esc(row.source_ip)}</td><td class="mono">${row.source_port}</td><td>${esc(row.state)}</td></tr>`
+    ).join("");
+    if (data.status === "ready") {
+      const established = data.connections.filter((row) => row.state === "ESTABLISHED").length;
+      const updated = new Date(data.updated_at * 1000).toLocaleTimeString("vi-VN");
+      status.textContent = `Đang kết nối: ${established} · Tổng phiên ghi nhận: ${data.connections.length} · Cập nhật lúc ${updated}`;
+    } else if (data.status === "stale") {
+      status.textContent = "Dữ liệu thiết bị mạng đã quá hạn.";
+    } else {
+      status.textContent = "Chưa đọc được dữ liệu từ thiết bị mạng.";
+    }
+  } catch {
+    table.classList.add("hidden");
+    status.textContent = "Không tải được danh sách kết nối PLC.";
+  } finally {
+    loadingPlcConnections = false;
+  }
+}
+
+setInterval(() => {
+  if (auth && activeView === "viewPlcConnections" && !document.hidden) loadPlcConnections();
+}, 5000);
 
 // ================================================================ View 3: Alarms
 async function loadAlarmsTable() {

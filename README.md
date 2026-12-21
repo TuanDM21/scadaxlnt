@@ -56,3 +56,20 @@ Cơ sở dữ liệu SQLite (`data/scada.db`) được khởi tạo tự động
 | `giamsat` | `Giamsat@123` | **Viewer** | Chỉ xem sơ đồ công nghệ, thông số I/O, cảnh báo và báo cáo |
 
 > Đăng nhập lần đầu bằng `admin` và đổi mật khẩu ngay trên thanh thông báo đầu trang.
+
+## 4. Theo dõi kết nối tới PLC
+
+Tab **Kết nối PLC** đọc tệp `data/plc-conntrack.txt` và tự cập nhật mỗi 5 giây khi đang mở. Bảng hiển thị IP nguồn, cổng nguồn và trạng thái TCP. Số **Đang kết nối** chỉ tính trạng thái `ESTABLISHED`. Nếu tệp chưa đọc được hoặc đã quá 30 giây, trang hiển thị trạng thái nguồn dữ liệu.
+
+Trên router hoặc firewall Linux có theo dõi lưu lượng tới PLC, lập lịch xuất bảng conntrack mỗi 5–10 giây. Chạy lệnh sau với tài khoản có quyền đọc conntrack và ghi vào thư mục đích. `SCADA_DATA_DIR` là đường dẫn đến thư mục `data` của SCADA trên bộ lưu trữ dùng chung. Nếu chuyển tệp từ xa, hãy công bố tệp bằng cách đổi tên tệp tạm ngay tại đích, sau khi truyền thành công. Thay IP trong lệnh nếu địa chỉ PLC thay đổi. [Tài liệu conntrack](https://netfilter.org/projects/conntrack-tools/conntrack-manpage.html)
+
+```bash
+snapshot="$SCADA_DATA_DIR/plc-conntrack.txt"
+temporary=$(mktemp "$SCADA_DATA_DIR/.plc-conntrack.XXXXXX") || exit 1
+if conntrack -L -p tcp --orig-dst 10.0.10.76 --dport 102 > "$temporary"; then
+  chmod 0640 "$temporary" && mv -f "$temporary" "$snapshot"
+fi
+rm -f "$temporary"
+```
+
+Cấp quyền đọc tệp cho tiến trình SCADA qua nhóm dùng chung. Router chỉ ghi nhận những phiên đi qua hoặc được theo dõi tại thiết bị đó. Nếu PLC và máy khách cùng VLAN và trao đổi trực tiếp qua switch, cần một nguồn quan sát trên đường đi đó để ghi nhận các phiên này.
